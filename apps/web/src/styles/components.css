@@ -321,7 +321,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
-  background: var(--bg-inset);
+  /* Same ground as the panel: the seam alone separates the actions (Oscar, 2026-12-16). */
 }
 
 /* ---------- Key-value rows ---------- */

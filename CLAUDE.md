@@ -44,6 +44,7 @@
 - Dark is the default theme; every new screen must also work in light (`<html data-theme="light">`).
 - Use the shared components in `apps/web/src/app/ui`: `ui-button` for every button, `ui-field` + `.input` for form controls, `ConfirmService` for any destructive or irreversible action (never `window.confirm`), `ToastService` for action feedback, `ui-empty-state` for empty areas. Dialogs use CDK `Dialog` with `DIALOG_DEFAULTS`.
 - Pages start with `.page-bar` and put content in `.page-body`; work areas are `.panel` blocks with a mono `.panel__title` heading.
+- Action bars and footers (`.panel__footer`, dialog footers) keep the same background as their card or dialog; only the 1px seam separates them. The inset background is for inputs only (Oscar's call, 2026-12-16).
 - Color only carries state: blue primary/focus, green clean/success, amber changes/warning, violet in flight/git, red conflicts/destructive. Destructive buttons stay outlined until hover or focus.
 - Mono (`Geist Mono`) is for keys, paths, branches, SHAs, counts and code, not decoration. Icons come from `@lucide/angular`; no Unicode glyphs or emoji as icons.
 - Every async area has loading (skeleton), empty and error states. Check new UI in `ng serve`, dark and light, at 1440 and 390 wide.

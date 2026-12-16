@@ -205,7 +205,7 @@ A graphite ramp of six surface steps plus five syntax accents, each with a trans
 - **Graphite Panel** (`graphite-panel`): sidebar, panels, repo tiles.
 - **Graphite Elevated** (`graphite-elevated`): secondary buttons, dialogs, toasts, empty-state icon tiles.
 - **Graphite Hover / Active** (`graphite-hover`, `graphite-active`): row and nav hover; active nav item and pressed segmented option.
-- **Graphite Inset** (`graphite-inset`): inputs, panel footers, the confirm target box, segmented-control track. Inset is the one step darker than ground.
+- **Graphite Inset** (`graphite-inset`): inputs, the confirm target box, segmented-control track. Never action bars or footers. Inset is the one step darker than ground.
 - **Seam / Seam Strong** (`seam`, `seam-strong`): 1px dividers between panels and rows; control and overlay outlines.
 - **Text / Muted / Subtle** (`text`, `text-muted`, `text-subtle`): primary copy; labels and secondary copy; meta, placeholders, zero values.
 
@@ -285,7 +285,7 @@ A 22px outlined mono badge (11px, 600, 0.04em tracking), minimum 36px wide, for 
 
 ### Cards / Containers (Panels)
 - **Corner Style:** 8px.
-- **Background:** graphite panel; footers on graphite inset.
+- **Background:** graphite panel, footers included. A footer or action bar keeps the panel's background and is separated only by its 1px top seam; inset is reserved for inputs, so a footer on inset reads like a field.
 - **Shadow Strategy:** none (see Elevation).
 - **Border:** 1px seam; header and footer separated by seams. The danger zone panel tints its border toward red (30%).
 - **Internal Padding:** 16px body; header 8px/16px with title label, a mono count, and actions right.
