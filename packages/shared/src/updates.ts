@@ -1,0 +1,81 @@
+import { z } from 'zod';
+
+/** Lifecycle of an update (design-v0.1 §5). M3 covers idea → spec_approved and discard. */
+export const UpdateState = z.enum([
+  'idea',
+  'spec_draft',
+  'spec_approved',
+  'running',
+  'agent_done',
+  'in_review',
+  'qa',
+  'ready_to_merge',
+  'merged',
+  'discarded',
+]);
+export type UpdateState = z.infer<typeof UpdateState>;
+
+export const Risk = z.enum(['low', 'medium', 'high']);
+export type Risk = z.infer<typeof Risk>;
+
+/** Largest spec the server accepts, in characters. */
+export const SPEC_MAX_LENGTH = 200_000;
+
+export const Update = z.object({
+  id: z.number().int(),
+  projectId: z.number().int(),
+  repoId: z.number().int(),
+  repoName: z.string(),
+  /** `<prefix>-<number>`, e.g. `VBA-12`. Fixed after creation. */
+  key: z.string(),
+  title: z.string(),
+  /** The idea as the user wrote it. Seeds the spec's Goal section. */
+  notes: z.string(),
+  state: UpdateState,
+  risk: Risk.nullable(),
+  /** Set when the spec is started: `factory/<KEY>-<slug>`. */
+  branch: z.string().nullable(),
+  baseBranch: z.string(),
+  worktreePath: z.string().nullable(),
+  /** Path of the spec relative to the worktree: `specs/<KEY>.md`. */
+  specPath: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Update = z.infer<typeof Update>;
+
+export const CreateUpdateRequest = z.object({
+  title: z.string().trim().min(1).max(120),
+  repoId: z.number().int().positive(),
+  notes: z.string().max(10_000).optional(),
+});
+export type CreateUpdateRequest = z.infer<typeof CreateUpdateRequest>;
+
+export const PatchUpdateRequest = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+    notes: z.string().max(10_000),
+    risk: Risk.nullable(),
+  })
+  .partial();
+export type PatchUpdateRequest = z.infer<typeof PatchUpdateRequest>;
+
+export const Spec = z.object({
+  content: z.string(),
+  /** sha256 of the content as stored on disk, hex. */
+  hash: z.string(),
+  /** True when this exact content is the approved one. */
+  approved: z.boolean(),
+});
+export type Spec = z.infer<typeof Spec>;
+
+export const SaveSpecRequest = z.object({
+  content: z.string().max(SPEC_MAX_LENGTH),
+});
+export type SaveSpecRequest = z.infer<typeof SaveSpecRequest>;
+
+/** The user approves the content they saw, identified by its hash. */
+export const ApproveSpecRequest = z.object({
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type ApproveSpecRequest = z.infer<typeof ApproveSpecRequest>;

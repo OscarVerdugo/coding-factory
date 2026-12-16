@@ -5,6 +5,10 @@ import type {
   ApiError,
   ClaudeCliStatus,
   CreateProjectRequest,
+  CreateUpdateRequest,
+  PatchUpdateRequest,
+  Spec,
+  Update,
   FsListResponse,
   Project,
   ProjectDetail,
@@ -63,6 +67,42 @@ export class ApiService {
 
   claudeStatus(): Promise<ClaudeCliStatus> {
     return firstValueFrom(this.http.get<ClaudeCliStatus>('/api/system/claude'));
+  }
+
+  listUpdates(projectId: number): Promise<Update[]> {
+    return firstValueFrom(this.http.get<Update[]>(`/api/projects/${projectId}/updates`));
+  }
+
+  createUpdate(projectId: number, body: CreateUpdateRequest): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/projects/${projectId}/updates`, body));
+  }
+
+  getUpdate(id: number): Promise<Update> {
+    return firstValueFrom(this.http.get<Update>(`/api/updates/${id}`));
+  }
+
+  patchUpdate(id: number, body: PatchUpdateRequest): Promise<Update> {
+    return firstValueFrom(this.http.patch<Update>(`/api/updates/${id}`, body));
+  }
+
+  startSpec(id: number): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/updates/${id}/spec/start`, {}));
+  }
+
+  getSpec(id: number): Promise<Spec> {
+    return firstValueFrom(this.http.get<Spec>(`/api/updates/${id}/spec`));
+  }
+
+  saveSpec(id: number, content: string): Promise<Spec> {
+    return firstValueFrom(this.http.put<Spec>(`/api/updates/${id}/spec`, { content }));
+  }
+
+  approveSpec(id: number, hash: string): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/updates/${id}/spec/approve`, { hash }));
+  }
+
+  discardUpdate(id: number): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/updates/${id}/discard`, {}));
   }
 }
 

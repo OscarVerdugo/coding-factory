@@ -1,5 +1,7 @@
 import { SESSION_COOKIE } from '@factory/shared';
 import type { FastifyInstance } from 'fastify';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { openDb } from '../src/db';
@@ -20,6 +22,7 @@ describe('server app', () => {
       db,
       token: TOKEN,
       port: PORT,
+      defaultWorktreesDir: join(tmpdir(), 'factory-test-unused-worktrees'),
       extraAllowedOrigins: ['http://localhost:4200'],
     });
   });

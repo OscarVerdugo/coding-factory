@@ -144,9 +144,9 @@ any state ──▶ discarded (branch kept)
 
 | Transition | Trigger | Side effects |
 |---|---|---|
-| idea → spec_draft | User clicks "Draft spec" (agent run of kind `spec`, plan mode, read-only) or writes it by hand | `specs/<KEY>.md` written in the worktree |
-| spec_draft → spec_approved | User clicks Approve | Spec hash saved; later edits to the spec require re-approval |
-| spec_approved → running | User clicks Run | Branch `factory/<KEY>-<slug>` and worktree created from base branch; run of kind `implement` |
+| idea → spec_draft | User clicks "Start spec" (M3, writes it by hand) or "Draft with agent" (M4: run of kind `spec`, plan mode, read-only) | Branch `factory/<KEY>-<slug>` and worktree created from the base branch; skeleton `specs/<KEY>.md` written in the worktree, seeded with the idea's notes |
+| spec_draft → spec_approved | User clicks Approve | The client sends the hash of the spec it showed; the server refuses if the file on disk differs. Hash saved; saving a different spec later sends the update back to spec_draft |
+| spec_approved → running | User clicks Run | Run of kind `implement` in the update's worktree |
 | running → agent_done | Run ends with `done` | Stop hook in the repo already required typecheck and tests to pass |
 | agent_done → in_review | Automatic | Reviewer subagent verdict shown if the repo has one; diff is ready |
 | in_review → running | User clicks "Request changes" with comments | Resumes the same session with the comments |
@@ -225,11 +225,13 @@ GET             /fs/list?path=          (folder picker, limited to allowed roots
 GET             /system/claude          (CLI version and login state, no account details)
 GET/POST        /projects/:id/updates
 GET/PATCH       /updates/:id
-POST            /updates/:id/spec/draft | /spec/approve
+POST            /updates/:id/spec/start | /spec/draft (M4) | /spec/approve
+GET/PUT         /updates/:id/spec
 POST            /updates/:id/run | /updates/:id/runs/:runId/message | /interrupt | /stop
 POST            /permissions/:requestId   { decision, scope }
 GET             /updates/:id/diff
-POST            /updates/:id/commit | /push | /merge | /discard
+POST            /updates/:id/commit | /push | /merge
+POST            /updates/:id/discard   (removes the worktree, keeps the branch)
 POST            /updates/:id/qa/generate
 PATCH           /qa-items/:id
 GET             /settings  PATCH /settings

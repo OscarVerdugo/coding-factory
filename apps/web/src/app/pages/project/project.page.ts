@@ -4,20 +4,23 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  computed,
+  effect,
+  untracked,
   inject,
   input,
   numberAttribute,
   signal,
   viewChild,
-  type OnInit,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import type { ProjectDetail, RepoStatus } from '@factory/shared';
+import type { ProjectDetail, RepoStatus, Update } from '@factory/shared';
 import {
   LucideCircleAlert,
   LucideFolderGit2,
   LucideFolderPlus,
   LucidePencil,
+  LucidePlus,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
 import { ProjectsStore } from '../../core/projects.store';
@@ -27,6 +30,8 @@ import { DIALOG_DEFAULTS } from '../../ui/dialog';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
 import { FolderPicker } from './folder-picker';
+import { NewUpdateDialog, type NewUpdateData } from './new-update-dialog';
+import { UpdatesBoard } from './updates-board';
 import { RepoCard } from './repo-card';
 
 /** How often git status is refreshed while the page is open and visible. */
@@ -37,12 +42,14 @@ export const STATUS_POLL_MS = 5000;
   imports: [
     RouterLink,
     RepoCard,
+    UpdatesBoard,
     UiButton,
     UiEmptyState,
     LucideCircleAlert,
     LucideFolderGit2,
     LucideFolderPlus,
     LucidePencil,
+    LucidePlus,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -129,13 +136,50 @@ export const STATUS_POLL_MS = 5000;
         <section class="panel" aria-labelledby="updates-title">
           <div class="panel__header">
             <h2 class="panel__title" id="updates-title">Updates</h2>
+            @if (updates()) {
+              <span class="panel__count">{{ openCount() }}</span>
+            }
+            <div class="panel__actions">
+              <button
+                ui-button
+                size="sm"
+                type="button"
+                [disabled]="p.repos.length === 0"
+                [title]="p.repos.length === 0 ? 'Add a repo first' : ''"
+                (click)="newUpdate()"
+              >
+                <svg lucidePlus aria-hidden="true"></svg>New update
+              </button>
+            </div>
           </div>
-          <ui-empty-state
-            compact
-            title="The updates board arrives in M3"
-            description="Ideas become specs, specs become agent runs, and runs become reviewed, tested and merged updates."
-          >
-          </ui-empty-state>
+          @if (updatesError(); as message) {
+            <p class="callout callout--danger updates-error" role="alert">
+              <svg lucideCircleAlert aria-hidden="true"></svg>Could not load the updates:
+              {{ message }}
+            </p>
+          } @else if (updates(); as list) {
+            @if (list.length === 0) {
+              <ui-empty-state
+                compact
+                title="No updates yet"
+                [description]="
+                  p.repos.length === 0
+                    ? 'Add a repo, then capture your first idea. Each update gets a key like ' +
+                      p.keyPrefix +
+                      '-1, a spec, a branch and its own worktree.'
+                    : 'Capture an idea with New update. Each one gets a key like ' +
+                      p.keyPrefix +
+                      '-1, a spec, a branch and its own worktree.'
+                "
+              />
+            } @else {
+              <app-updates-board [updates]="list" />
+            }
+          } @else {
+            <div class="updates-loading" aria-busy="true">
+              <span class="skeleton"></span><span class="skeleton"></span>
+            </div>
+          }
         </section>
 
         <section class="panel danger-zone" aria-labelledby="danger-title">
@@ -193,6 +237,14 @@ export const STATUS_POLL_MS = 5000;
       padding: var(--space-6);
       margin: 0;
     }
+    .updates-error {
+      margin: var(--space-4);
+    }
+    .updates-loading {
+      display: grid;
+      gap: var(--space-3);
+      padding: var(--space-4);
+    }
     .danger-zone {
       margin-top: var(--space-6);
       border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
@@ -213,7 +265,7 @@ export const STATUS_POLL_MS = 5000;
     }
   `,
 })
-export class ProjectPage implements OnInit {
+export class ProjectPage {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly dialog = inject(Dialog);
@@ -230,16 +282,32 @@ export class ProjectPage implements OnInit {
   protected readonly statuses = signal<Record<number, RepoStatus>>({});
   protected readonly statusErrors = signal<Record<number, string>>({});
   protected readonly renaming = signal(false);
+  protected readonly updates = signal<Update[] | null>(null);
+  protected readonly updatesError = signal<string | null>(null);
+  protected readonly openCount = computed(
+    () => (this.updates() ?? []).filter((u) => u.state !== 'discarded').length,
+  );
 
   constructor() {
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void this.refreshStatuses();
     }, STATUS_POLL_MS);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
-  }
 
-  ngOnInit(): void {
-    void this.load();
+    // The router reuses this page when only `:id` changes (sidebar links): reload on every id.
+    effect(() => {
+      this.id();
+      untracked(() => {
+        this.project.set(null);
+        this.loadError.set(null);
+        this.statuses.set({});
+        this.statusErrors.set({});
+        this.updates.set(null);
+        this.updatesError.set(null);
+        this.renaming.set(false);
+        void this.load();
+      });
+    });
   }
 
   protected openPicker(): void {
@@ -252,6 +320,21 @@ export class ProjectPage implements OnInit {
     picker?.cancelled.subscribe(() => ref.close());
     ref.closed.subscribe((path) => {
       if (path) void this.addRepo(path);
+    });
+  }
+
+  protected newUpdate(): void {
+    const p = this.project();
+    if (!p || p.repos.length === 0) return;
+    const ref = this.dialog.open<Update, NewUpdateData>(NewUpdateDialog, {
+      ...DIALOG_DEFAULTS,
+      ariaLabelledBy: 'new-update-title',
+      data: { projectId: p.id, keyPrefix: p.keyPrefix, repos: p.repos },
+    });
+    ref.closed.subscribe((update) => {
+      if (!update) return;
+      this.toast.success('Update created', `${update.key} · ${update.title}`);
+      void this.router.navigate(['/updates', update.id]);
     });
   }
 
@@ -331,9 +414,18 @@ export class ProjectPage implements OnInit {
     try {
       this.project.set(await this.api.getProject(this.id()));
       this.loadError.set(null);
-      await this.refreshStatuses();
+      await Promise.all([this.refreshStatuses(), this.loadUpdates()]);
     } catch (error) {
       this.loadError.set(errorMessage(error));
+    }
+  }
+
+  private async loadUpdates(): Promise<void> {
+    try {
+      this.updates.set(await this.api.listUpdates(this.id()));
+      this.updatesError.set(null);
+    } catch (error) {
+      this.updatesError.set(errorMessage(error));
     }
   }
 

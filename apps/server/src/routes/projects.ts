@@ -7,12 +7,12 @@ import {
   type Repo,
   type RepoStatus,
 } from '@factory/shared';
-import { and, count, eq } from 'drizzle-orm';
+import { and, count, eq, isNotNull, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db';
-import { projects, repos } from '../db/schema';
+import { projects, repos, updates } from '../db/schema';
 import { resolveInsideRoots } from '../fs/paths';
 import { branchExists, detectBaseBranch, getStatus, isRepoRoot } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
@@ -71,6 +71,24 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     return (
       db.select({ n: count() }).from(repos).where(eq(repos.projectId, projectId)).get()?.n ?? 0
     );
+  }
+
+  /**
+   * Refuses to unregister repos that still have update worktrees on disk:
+   * their folders would be left behind with nothing in the app pointing to them.
+   */
+  function assertNoWorktrees(where: SQL, what: string): void {
+    const open = db
+      .select({ key: updates.key })
+      .from(updates)
+      .where(and(where, isNotNull(updates.worktreePath)))
+      .all();
+    if (open.length > 0) {
+      throw new HttpError(
+        'conflict',
+        `${what} still has worktrees for ${open.map((u) => u.key).join(', ')}. Discard those updates first.`,
+      );
+    }
   }
 
   app.get('/api/projects', async (): Promise<Project[]> => {
@@ -138,6 +156,7 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
     const row = findProject(owner.id, id);
+    assertNoWorktrees(eq(updates.projectId, id), 'This project');
     db.delete(projects).where(eq(projects.id, id)).run();
     audit(db, owner.id, 'project.delete', `project:${id}`, { name: row.name });
     return reply.code(204).send();
@@ -186,6 +205,7 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
     const repo = findRepo(owner.id, id);
+    assertNoWorktrees(eq(updates.repoId, id), 'This repo');
     db.delete(repos).where(eq(repos.id, id)).run();
     audit(db, owner.id, 'repo.remove', `repo:${id}`, { path: repo.path });
     return reply.code(204).send();

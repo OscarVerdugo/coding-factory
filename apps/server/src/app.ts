@@ -9,6 +9,7 @@ import { registerSecurity } from './http/security';
 import { projectRoutes } from './routes/projects';
 import { settingsRoutes } from './routes/settings';
 import { systemRoutes } from './routes/system';
+import { updateRoutes } from './routes/updates';
 
 export interface BuildAppOptions {
   db: Db;
@@ -17,6 +18,8 @@ export interface BuildAppOptions {
   extraAllowedOrigins?: string[];
   webDistDir?: string | null;
   logger?: FastifyServerOptions['logger'];
+  /** Where update worktrees go when Settings has no worktrees folder. */
+  defaultWorktreesDir: string;
   /** Replaces the real `claude` binary in tests. */
   claudeExec?: ExecFn;
 }
@@ -48,6 +51,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(fastifyWebsocket);
   await app.register(systemRoutes, { db: options.db, token: options.token });
   await app.register(projectRoutes, { db: options.db });
+  await app.register(updateRoutes, {
+    db: options.db,
+    defaultWorktreesDir: options.defaultWorktreesDir,
+  });
   await app.register(settingsRoutes, {
     db: options.db,
     ...(options.claudeExec ? { claudeExec: options.claudeExec } : {}),

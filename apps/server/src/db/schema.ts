@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import type { Risk, UpdateState } from '@factory/shared';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const timestamps = {
@@ -77,4 +78,34 @@ export const auditLog = sqliteTable(
       .default(sql`(unixepoch())`),
   },
   (table) => [index('audit_log_user_created').on(table.userId, table.createdAt)],
+);
+
+/** One unit of work (design-v0.1 §2). Keys are unique per project and never reused. */
+export const updates = sqliteTable(
+  'updates',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    projectId: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repoId: integer('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    key: text('key').notNull(),
+    title: text('title').notNull(),
+    notes: text('notes').notNull().default(''),
+    state: text('state').$type<UpdateState>().notNull().default('idea'),
+    risk: text('risk').$type<Risk>(),
+    branch: text('branch'),
+    worktreePath: text('worktree_path'),
+    specPath: text('spec_path'),
+    specHashApproved: text('spec_hash_approved'),
+    diffHashQa: text('diff_hash_qa'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('updates_project_key').on(table.projectId, table.key),
+    index('updates_project_state').on(table.projectId, table.state),
+  ],
 );

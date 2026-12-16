@@ -7,7 +7,7 @@ Progress is tracked by completed milestones, not by dates.
 Milestones are defined in [`design-v0.1.md`](design-v0.1.md#13-milestones).
 
 - Projects and repos with live git status
-- Updates board and spec editor (markdown, from the template in `seeds/repo-template/specs/TEMPLATE.md`)
+- Updates board and spec editor (markdown, from the template in `seeds/repo-template/specs/TEMPLATE.md`). M3 ships a plain-text editor; markdown preview and "Draft with agent" come with M4
 - Engine driver interface + CLI driver (user's own Claude login)
 - Live run view: messages, tool calls, cost, interrupt, permission prompts answered in the UI
 - Diff viewer, branch, commit, push, merge (push and merge behind confirmation)
