@@ -1,0 +1,11 @@
+# Architecture decision records
+
+One file per decision: context, decision, consequences. To change a decision, add a new ADR that supersedes the old one and mark the old one `Superseded by NNNN`.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-local-first-single-user.md) | Local-first, single user now, multi-user-ready data model | Accepted |
+| [0002](0002-stack.md) | Angular + Node/Fastify + SQLite (Drizzle), TypeScript monorepo | Accepted |
+| [0003](0003-engine-driver.md) | Claude Code as engine behind a driver interface; CLI driver with own login first | Accepted |
+| [0004](0004-human-owned-git-actions.md) | Push, merge and destructive git actions are human-only | Accepted |
+| [0005](0005-codemirror-editor-and-diff.md) | CodeMirror 6 for spec editor and diff viewer, own Angular wrapper | Accepted |
