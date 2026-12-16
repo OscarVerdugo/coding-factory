@@ -1,4 +1,5 @@
 import { userInfo } from 'node:os';
+import { join } from 'node:path';
 import { buildApp } from './app';
 import { HOST, loadConfig } from './config';
 import { openDb } from './db';
@@ -12,6 +13,7 @@ const app = await buildApp({
   db,
   token,
   port: config.port,
+  defaultWorktreesDir: join(config.dataDir, 'worktrees'),
   extraAllowedOrigins: config.extraAllowedOrigins,
   webDistDir: config.webDistDir,
   logger: { level: process.env['LOG_LEVEL'] ?? 'info' },

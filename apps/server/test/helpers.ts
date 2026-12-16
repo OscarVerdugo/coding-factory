@@ -68,6 +68,7 @@ export async function makeApp(claudeExec?: ExecFn): Promise<TestApp> {
     db,
     token: TOKEN,
     port: PORT,
+    defaultWorktreesDir: join(tempDir(), 'worktrees'),
     ...(claudeExec ? { claudeExec } : {}),
   });
   return {

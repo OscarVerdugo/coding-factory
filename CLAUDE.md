@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16), M3 done (updates board, spec editor, approval, worktree + branch per update; not committed). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 

@@ -270,6 +270,8 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text);
+  white-space: nowrap;
+  flex: none;
 }
 
 /* ---------- Panels: seam-divided work areas ---------- */
@@ -540,4 +542,18 @@
 
 .field__hint:empty {
   display: none;
+}
+
+/* Multi-line and select controls share the input look. */
+textarea.input {
+  height: auto;
+  min-height: 5rem;
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+select.input {
+  padding-right: var(--space-2);
+  cursor: pointer;
 }

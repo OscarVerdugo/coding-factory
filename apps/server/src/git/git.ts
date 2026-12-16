@@ -18,10 +18,14 @@ export class GitError extends Error {
  * Runs git with an argument array (never a shell string) inside `cwd`.
  * Optional locks are off so background status checks never block the user's own git commands.
  */
-export async function runGit(cwd: string, args: readonly string[]): Promise<string> {
+export async function runGit(
+  cwd: string,
+  args: readonly string[],
+  { timeoutMs = 15_000 }: { timeoutMs?: number } = {},
+): Promise<string> {
   try {
     const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
-      timeout: 15_000,
+      timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
@@ -138,4 +142,39 @@ export async function getStatus(repo: string): Promise<ParsedStatus> {
     '--untracked-files=normal',
   ]);
   return parseStatusV2(output);
+}
+
+/** First non-empty line of git's stderr, for error messages shown to the user. */
+export function gitErrorLine(error: unknown): string {
+  if (error instanceof GitError) {
+    const line = error.stderr
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0);
+    return line ?? error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Creates `branch` from `base` and checks it out in a new worktree at `path`.
+ * Checkout of a large repo can be slow, so the timeout is longer than for status.
+ */
+export async function addWorktree(
+  repo: string,
+  path: string,
+  branch: string,
+  base: string,
+): Promise<void> {
+  await runGit(repo, ['worktree', 'add', '-b', branch, path, `refs/heads/${base}`], {
+    timeoutMs: 120_000,
+  });
+}
+
+/**
+ * Removes the worktree folder and its git bookkeeping. The branch is kept.
+ * `--force` drops uncommitted files in the worktree: callers confirm that with the user first.
+ */
+export async function removeWorktree(repo: string, path: string): Promise<void> {
+  await runGit(repo, ['worktree', 'remove', '--force', path], { timeoutMs: 60_000 });
 }
