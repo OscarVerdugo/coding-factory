@@ -14,7 +14,7 @@ Instead of driving Claude Code from the terminal, you manage everything from one
 
 The engine underneath is Claude Code itself, so agents keep the same harness quality (tools, context management, `CLAUDE.md`, skills, subagents, hooks). The app adds process on top: specs, quality gates, review, QA and measurement.
 
-> Status: **design phase**. No code yet. Start with [`docs/design-v0.1.md`](docs/design-v0.1.md).
+> Status: **v0.1 in progress**. M1 (monorepo skeleton) done. Design: [`docs/design-v0.1.md`](docs/design-v0.1.md).
 
 ## Why
 
@@ -36,6 +36,29 @@ Details: [`docs/roadmap.md`](docs/roadmap.md).
 
 Angular (UI), Node.js + Fastify (local server), SQLite (Drizzle ORM), TypeScript strict across the monorepo. Agent engine: the `claude` CLI behind a driver interface. See [`docs/decisions/`](docs/decisions/).
 
+## Getting started
+
+Requirements: Node.js `^22.22.3`, npm 10 or later, git, and the `claude` CLI signed in with your own account (needed from M4). Works on Windows, macOS and Linux; install dependencies on the same OS that runs the app (native modules).
+
+```bash
+npm install
+npm run build        # builds the Angular app into apps/web/dist
+npm start            # starts the server on http://127.0.0.1:4317 and prints a sign-in link
+```
+
+Open the printed link once. It carries a local access token, which the app exchanges for an HttpOnly cookie and removes from the address bar.
+
+Development, in two terminals:
+
+```bash
+npm run dev:server   # Fastify with reload; prints a link for http://localhost:4200
+npm run dev:web      # Angular dev server, proxies /api and /ws to the server
+```
+
+Checks (also run in CI): `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`.
+
+Data lives in `~/.coding-factory` (override with `FACTORY_DATA_DIR`; port with `FACTORY_PORT`).
+
 ## Docs
 
 | File | Contents |
@@ -50,4 +73,4 @@ Angular (UI), Node.js + Fastify (local server), SQLite (Drizzle ORM), TypeScript
 
 ## License
 
-MIT (to be added with the first code commit).
+[MIT](LICENSE)

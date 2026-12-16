@@ -1,0 +1,16 @@
+:root {
+  color-scheme: light dark;
+  --surface-1: light-dark(#ffffff, #14161a);
+  --surface-2: light-dark(#f3f4f6, #1e2127);
+  --text: light-dark(#111827, #e5e7eb);
+  --ok: #16a34a;
+  --warn: #d97706;
+  --error: #dc2626;
+  font-family: system-ui, sans-serif;
+  background: var(--surface-1);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+}

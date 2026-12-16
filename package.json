@@ -1,0 +1,36 @@
+{
+  "name": "coding-factory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": "^22.22.3"
+  },
+  "packageManager": "npm@10.9.9",
+  "scripts": {
+    "dev:server": "npm run dev -w @factory/server",
+    "dev:web": "npm run start -w @factory/web",
+    "build": "npm run build -w @factory/web",
+    "start": "npm run start -w @factory/server",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "angular-eslint": "22.8.0",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  }
+}

@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: design. Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 
@@ -19,7 +19,18 @@
 - The engine uses the unmodified `claude` binary with the user's own login (driver CLI), without `--bare`. Do not read, store or proxy Claude credentials or tokens.
 - No client data, client names or secrets anywhere in the repo. Examples use fictional businesses.
 
-## Conventions (until code exists, these are targets)
+## Environment
+- Oscar runs the project on **native Windows** (decided 2026-12-16): Node 22.24+ for Windows, `node_modules` installed from Windows. Do not run `npm install` from WSL: it replaces the native binaries (esbuild, better-sqlite3) with Linux ones.
+- From a WSL shell, run project commands through Windows: `/mnt/c/Windows/System32/cmd.exe /c "cd /d C:\Users\oscar\Documents\projects\coding-factory && npm test"`.
+- npm scripts must work in cmd, PowerShell and bash: no inline env vars, no `rm`/`cp`; use command-line flags or Node scripts.
+- The `claude` CLI is installed on Windows at `C:\Users\oscar\.local\bin\claude.exe` (2.1.348, native installer, auto-updates) and signed in with a claude.ai Pro account (checked 2026-12-16 with `claude auth status`, which prints JSON: useful for the Settings screen).
+
+## Commands
+- `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`: all must pass before a change is done.
+- `npm run dev:server` + `npm run dev:web` for development. `npm run db:generate -w @factory/server` after changing `apps/server/src/db/schema.ts`; commit the generated migration.
+- TypeScript is pinned to 6.0.x because Angular 22 requires `>=6.0 <6.1`. Do not upgrade it alone.
+
+## Conventions
 - TypeScript strict everywhere. Shared types and Zod schemas live in `packages/shared`.
 - Tests: Vitest for server and packages; Angular's test runner for the web app. Tests must run without network and without a Claude login (fake driver).
 - Definition of done for any change: acceptance criteria met, each covered by a test; typecheck and tests pass; docs updated when behavior changes; no unrelated edits.
