@@ -188,7 +188,7 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 |---|---|
 | `users` | id, name |
 | `settings` | user_id, allowed_roots (json), default_model, worktrees_dir |
-| `projects` | id, user_id, name, key_prefix, next_number |
+| `projects` | id, user_id, name, key_prefix (unique per user), next_number |
 | `repos` | id, project_id, path, base_branch, name |
 | `updates` | id, project_id, repo_id, key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
 | `runs` | id, update_id, kind (`spec`, `implement`, `fix`, `qa_gen`), session_id, model, status, cost_usd_estimate, duration_ms, num_turns, claude_version |
@@ -201,7 +201,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 
 ## 9. Screens
 
-1. **Projects:** list, create project (name, key prefix), add repos (folder picker limited to allowed roots).
+1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added.
 2. **Project:** repo cards (branch, dirty files, ahead/behind) and the updates board, one column per state.
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
@@ -217,9 +217,12 @@ REST under `/api`, JSON validated with Zod from `packages/shared`:
 
 ```
 GET/POST        /projects
-GET/PATCH       /projects/:id
+GET/PATCH/DELETE /projects/:id          (DELETE unregisters; files on disk untouched)
 POST            /projects/:id/repos
+DELETE          /repos/:id              (unregisters; files on disk untouched)
 GET             /repos/:id/status
+GET             /fs/list?path=          (folder picker, limited to allowed roots)
+GET             /system/claude          (CLI version and login state, no account details)
 GET/POST        /projects/:id/updates
 GET/PATCH       /updates/:id
 POST            /updates/:id/spec/draft | /spec/approve

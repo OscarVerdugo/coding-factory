@@ -1,0 +1,208 @@
+import {
+  AddRepoRequest,
+  CreateProjectRequest,
+  UpdateProjectRequest,
+  type Project,
+  type ProjectDetail,
+  type Repo,
+  type RepoStatus,
+} from '@factory/shared';
+import { and, count, eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { basename } from 'node:path';
+import { z } from 'zod';
+import type { Db } from '../db';
+import { projects, repos } from '../db/schema';
+import { resolveInsideRoots } from '../fs/paths';
+import { branchExists, detectBaseBranch, getStatus, isRepoRoot } from '../git/git';
+import { HttpError, parseInput } from '../http/errors';
+import { audit, getOwner, getSettings } from '../services/owner';
+
+const IdParams = z.object({ id: z.coerce.number().int().positive() });
+
+type ProjectRow = typeof projects.$inferSelect;
+type RepoRow = typeof repos.$inferSelect;
+
+function toProject(row: ProjectRow, repoCount: number): Project {
+  return {
+    id: row.id,
+    name: row.name,
+    keyPrefix: row.keyPrefix,
+    repoCount,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toRepo(row: RepoRow): Repo {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    path: row.path,
+    baseBranch: row.baseBranch,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
+  function findProject(userId: number, id: number): ProjectRow {
+    const row = db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, id), eq(projects.userId, userId)))
+      .get();
+    if (!row) throw new HttpError('not_found', `Project ${id} not found`);
+    return row;
+  }
+
+  /** A repo of the owner, joined through its project so ownership is always checked. */
+  function findRepo(userId: number, id: number): RepoRow {
+    const row = db
+      .select({ repo: repos })
+      .from(repos)
+      .innerJoin(projects, eq(repos.projectId, projects.id))
+      .where(and(eq(repos.id, id), eq(projects.userId, userId)))
+      .get();
+    if (!row) throw new HttpError('not_found', `Repo ${id} not found`);
+    return row.repo;
+  }
+
+  function repoCount(projectId: number): number {
+    return (
+      db.select({ n: count() }).from(repos).where(eq(repos.projectId, projectId)).get()?.n ?? 0
+    );
+  }
+
+  app.get('/api/projects', async (): Promise<Project[]> => {
+    const owner = getOwner(db);
+    const rows = db
+      .select()
+      .from(projects)
+      .where(eq(projects.userId, owner.id))
+      .orderBy(projects.name)
+      .all();
+    return rows.map((row) => toProject(row, repoCount(row.id)));
+  });
+
+  app.post('/api/projects', async (request, reply) => {
+    const owner = getOwner(db);
+    const body = parseInput(CreateProjectRequest, request.body);
+    const clash = db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.userId, owner.id), eq(projects.keyPrefix, body.keyPrefix)))
+      .get();
+    if (clash) throw new HttpError('conflict', `Key prefix ${body.keyPrefix} is already used`);
+
+    const row = db
+      .insert(projects)
+      .values({ userId: owner.id, name: body.name, keyPrefix: body.keyPrefix })
+      .returning()
+      .get();
+    audit(db, owner.id, 'project.create', `project:${row.id}`, { name: row.name });
+    const result: Project = toProject(row, 0);
+    return reply.code(201).send(result);
+  });
+
+  app.get('/api/projects/:id', async (request): Promise<ProjectDetail> => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const row = findProject(owner.id, id);
+    const repoRows = db
+      .select()
+      .from(repos)
+      .where(eq(repos.projectId, id))
+      .orderBy(repos.name)
+      .all();
+    return { ...toProject(row, repoRows.length), repos: repoRows.map(toRepo) };
+  });
+
+  app.patch('/api/projects/:id', async (request): Promise<Project> => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const body = parseInput(UpdateProjectRequest, request.body);
+    findProject(owner.id, id);
+    const row = db
+      .update(projects)
+      .set({ name: body.name, updatedAt: new Date() })
+      .where(eq(projects.id, id))
+      .returning()
+      .get();
+    if (!row) throw new HttpError('not_found', `Project ${id} not found`);
+    audit(db, owner.id, 'project.rename', `project:${id}`, { name: body.name });
+    return toProject(row, repoCount(id));
+  });
+
+  /** Unregisters the project and its repos. Never touches files on disk. */
+  app.delete('/api/projects/:id', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const row = findProject(owner.id, id);
+    db.delete(projects).where(eq(projects.id, id)).run();
+    audit(db, owner.id, 'project.delete', `project:${id}`, { name: row.name });
+    return reply.code(204).send();
+  });
+
+  app.post('/api/projects/:id/repos', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const body = parseInput(AddRepoRequest, request.body);
+    findProject(owner.id, id);
+
+    const { allowedRoots } = getSettings(db, owner.id);
+    const path = resolveInsideRoots(body.path, allowedRoots);
+    if (!(await isRepoRoot(path))) {
+      throw new HttpError('bad_request', 'Not the top folder of a git repository');
+    }
+    const existing = db
+      .select({ id: repos.id })
+      .from(repos)
+      .where(and(eq(repos.projectId, id), eq(repos.path, path)))
+      .get();
+    if (existing) throw new HttpError('conflict', 'This repo is already in the project');
+
+    let baseBranch: string;
+    if (body.baseBranch !== undefined) {
+      if (!(await branchExists(path, body.baseBranch))) {
+        throw new HttpError('bad_request', `Branch ${body.baseBranch} does not exist in this repo`);
+      }
+      baseBranch = body.baseBranch;
+    } else {
+      baseBranch = await detectBaseBranch(path);
+    }
+
+    const row = db
+      .insert(repos)
+      .values({ projectId: id, path, name: basename(path), baseBranch })
+      .returning()
+      .get();
+    audit(db, owner.id, 'repo.add', `repo:${row.id}`, { projectId: id, path });
+    const result: Repo = toRepo(row);
+    return reply.code(201).send(result);
+  });
+
+  /** Unregisters the repo. Never touches files on disk. */
+  app.delete('/api/repos/:id', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const repo = findRepo(owner.id, id);
+    db.delete(repos).where(eq(repos.id, id)).run();
+    audit(db, owner.id, 'repo.remove', `repo:${id}`, { path: repo.path });
+    return reply.code(204).send();
+  });
+
+  app.get('/api/repos/:id/status', async (request): Promise<RepoStatus> => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const repo = findRepo(owner.id, id);
+    // Roots can change after a repo was added: check again before running git.
+    const path = resolveInsideRoots(repo.path, getSettings(db, owner.id).allowedRoots);
+    const status = await getStatus(path);
+    return {
+      repoId: repo.id,
+      ...status,
+      clean: status.staged + status.unstaged + status.untracked + status.conflicted === 0,
+      checkedAt: new Date().toISOString(),
+    };
+  });
+}

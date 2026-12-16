@@ -2,7 +2,9 @@
   color-scheme: light dark;
   --surface-1: light-dark(#ffffff, #14161a);
   --surface-2: light-dark(#f3f4f6, #1e2127);
+  --border: light-dark(#e5e7eb, #2c3038);
   --text: light-dark(#111827, #e5e7eb);
+  --accent: light-dark(#2563eb, #60a5fa);
   --ok: #16a34a;
   --warn: #d97706;
   --error: #dc2626;
@@ -13,4 +15,113 @@
 
 body {
   margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+input {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--surface-1);
+  color: inherit;
+}
+
+button {
+  font: inherit;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.375rem;
+  background: var(--accent);
+  color: var(--surface-1);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+}
+
+button.danger {
+  color: var(--error);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  background: var(--surface-1);
+}
+
+.key {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8em;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+  background: var(--surface-2);
+}
+
+.badge {
+  font-size: 0.75rem;
+  padding: 0 0.4rem;
+  border-radius: 0.25rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.muted,
+.hint {
+  opacity: 0.7;
+}
+
+.hint {
+  font-size: 0.875rem;
+}
+
+.empty {
+  padding: 1.5rem;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 0.5rem;
+}
+
+.error,
+.error-text {
+  color: var(--error);
+}
+
+.ok-text {
+  color: var(--ok);
 }

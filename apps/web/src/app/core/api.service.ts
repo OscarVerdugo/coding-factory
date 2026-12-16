@@ -1,0 +1,78 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import type {
+  AddRepoRequest,
+  ApiError,
+  ClaudeCliStatus,
+  CreateProjectRequest,
+  FsListResponse,
+  Project,
+  ProjectDetail,
+  Repo,
+  RepoStatus,
+  Settings,
+  UpdateSettingsRequest,
+} from '@factory/shared';
+import { firstValueFrom } from 'rxjs';
+
+/** Typed client for the local server's REST API. */
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  private readonly http = inject(HttpClient);
+
+  listProjects(): Promise<Project[]> {
+    return firstValueFrom(this.http.get<Project[]>('/api/projects'));
+  }
+
+  getProject(id: number): Promise<ProjectDetail> {
+    return firstValueFrom(this.http.get<ProjectDetail>(`/api/projects/${id}`));
+  }
+
+  createProject(body: CreateProjectRequest): Promise<Project> {
+    return firstValueFrom(this.http.post<Project>('/api/projects', body));
+  }
+
+  renameProject(id: number, name: string): Promise<Project> {
+    return firstValueFrom(this.http.patch<Project>(`/api/projects/${id}`, { name }));
+  }
+
+  deleteProject(id: number): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`/api/projects/${id}`));
+  }
+
+  addRepo(projectId: number, body: AddRepoRequest): Promise<Repo> {
+    return firstValueFrom(this.http.post<Repo>(`/api/projects/${projectId}/repos`, body));
+  }
+
+  removeRepo(id: number): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`/api/repos/${id}`));
+  }
+
+  repoStatus(id: number): Promise<RepoStatus> {
+    return firstValueFrom(this.http.get<RepoStatus>(`/api/repos/${id}/status`));
+  }
+
+  updateSettings(body: UpdateSettingsRequest): Promise<Settings> {
+    return firstValueFrom(this.http.patch<Settings>('/api/settings', body));
+  }
+
+  listFolders(path?: string): Promise<FsListResponse> {
+    const params: Record<string, string> = path === undefined ? {} : { path };
+    return firstValueFrom(this.http.get<FsListResponse>('/api/fs/list', { params }));
+  }
+
+  claudeStatus(): Promise<ClaudeCliStatus> {
+    return firstValueFrom(this.http.get<ClaudeCliStatus>('/api/system/claude'));
+  }
+}
+
+/** A message to show the user for a failed API call. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof HttpErrorResponse) {
+    const body = error.error as Partial<ApiError> | null;
+    if (body && typeof body.message === 'string') return body.message;
+    if (error.status === 0) return 'Server not reachable';
+    return `Request failed (${error.status})`;
+  }
+  return error instanceof Error ? error.message : 'Unexpected error';
+}

@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: v0.1, M1 done (skeleton). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 
@@ -22,12 +22,15 @@
 ## Environment
 - Oscar runs the project on **native Windows** (decided 2026-12-16): Node 22.24+ for Windows, `node_modules` installed from Windows. Do not run `npm install` from WSL: it replaces the native binaries (esbuild, better-sqlite3) with Linux ones.
 - From a WSL shell, run project commands through Windows: `/mnt/c/Windows/System32/cmd.exe /c "cd /d C:\Users\oscar\Documents\projects\coding-factory && npm test"`.
+- Run git and other child processes from the server with `execFile` and argument arrays; check every user path with `resolveInsideRoots` (`apps/server/src/fs/paths.ts`) before touching it, including repos already registered.
+- A server started from a WSL shell inherits the PATH Windows had when WSL started; it may not find `claude` even when Oscar's own terminals do.
 - npm scripts must work in cmd, PowerShell and bash: no inline env vars, no `rm`/`cp`; use command-line flags or Node scripts.
 - The `claude` CLI is installed on Windows at `C:\Users\oscar\.local\bin\claude.exe` (2.1.348, native installer, auto-updates) and signed in with a claude.ai Pro account (checked 2026-12-16 with `claude auth status`, which prints JSON: useful for the Settings screen).
 
 ## Commands
 - `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`: all must pass before a change is done.
 - `npm run dev:server` + `npm run dev:web` for development. `npm run db:generate -w @factory/server` after changing `apps/server/src/db/schema.ts`; commit the generated migration.
+- `apps/web/tsconfig.json` maps `@factory/shared` to its source with `paths`. Without it, `ng serve` serves the package as raw TypeScript and runtime imports break in the browser (`Unexpected token 'export'`), while tests and `ng build` still pass. Check new workspace packages in `ng serve` too.
 - TypeScript is pinned to 6.0.x because Angular 22 requires `>=6.0 <6.1`. Do not upgrade it alone.
 
 ## Conventions
