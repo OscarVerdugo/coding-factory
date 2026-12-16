@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 
@@ -37,3 +37,14 @@
 - TypeScript strict everywhere. Shared types and Zod schemas live in `packages/shared`.
 - Tests: Vitest for server and packages; Angular's test runner for the web app. Tests must run without network and without a Claude login (fake driver).
 - Definition of done for any change: acceptance criteria met, each covered by a test; typecheck and tests pass; docs updated when behavior changes; no unrelated edits.
+
+## UI rules (apps/web)
+- The design system is recorded in `apps/web/DESIGN.md`; product context in `apps/web/PRODUCT.md`. Read both before UI work.
+- Use the tokens in `apps/web/src/styles/tokens.css` for every color, size, radius and duration. No raw hex values or px font sizes in components.
+- Dark is the default theme; every new screen must also work in light (`<html data-theme="light">`).
+- Use the shared components in `apps/web/src/app/ui`: `ui-button` for every button, `ui-field` + `.input` for form controls, `ConfirmService` for any destructive or irreversible action (never `window.confirm`), `ToastService` for action feedback, `ui-empty-state` for empty areas. Dialogs use CDK `Dialog` with `DIALOG_DEFAULTS`.
+- Pages start with `.page-bar` and put content in `.page-body`; work areas are `.panel` blocks with a mono `.panel__title` heading.
+- Action bars and footers (`.panel__footer`, dialog footers) keep the same background as their card or dialog; only the 1px seam separates them. The inset background is for inputs only (Oscar's call, 2026-12-16).
+- Color only carries state: blue primary/focus, green clean/success, amber changes/warning, violet in flight/git, red conflicts/destructive. Destructive buttons stay outlined until hover or focus.
+- Mono (`Geist Mono`) is for keys, paths, branches, SHAs, counts and code, not decoration. Icons come from `@lucide/angular`; no Unicode glyphs or emoji as icons.
+- Every async area has loading (skeleton), empty and error states. Check new UI in `ng serve`, dark and light, at 1440 and 390 wide.

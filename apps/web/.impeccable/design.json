@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-16T00:00:00Z",
+  "title": "Design System: coding-factory",
+  "extensions": {
+    "colorMeta": {
+      "graphite-ground": { "role": "neutral", "displayName": "Graphite Ground", "light": "#f6f8fa", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "graphite-panel": { "role": "neutral", "displayName": "Graphite Panel", "light": "#ffffff", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "graphite-elevated": { "role": "neutral", "displayName": "Graphite Elevated", "light": "#ffffff", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "graphite-hover": { "role": "neutral", "displayName": "Graphite Hover", "light": "#eef1f4", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "graphite-active": { "role": "neutral", "displayName": "Graphite Active", "light": "#e4e8ec", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "graphite-inset": { "role": "neutral", "displayName": "Graphite Inset", "light": "#f0f3f6", "tonalRamp": ["#0a0d12", "#0d1117", "#131922", "#1a212b", "#1f2732", "#252e3a", "#353d49", "#9aa4af"] },
+      "seam": { "role": "neutral", "displayName": "Seam", "light": "#d8dee4" },
+      "seam-strong": { "role": "neutral", "displayName": "Seam Strong", "light": "#c3cbd3" },
+      "text": { "role": "neutral", "displayName": "Text", "light": "#1f2328" },
+      "text-muted": { "role": "neutral", "displayName": "Text Muted", "light": "#57606a" },
+      "text-subtle": { "role": "neutral", "displayName": "Text Subtle", "light": "#66707a" },
+      "text-on-accent": { "role": "neutral", "displayName": "Text On Accent", "light": "#ffffff" },
+      "keyword-blue": { "role": "primary", "displayName": "Keyword Blue", "light": "#0969da", "tonalRamp": ["oklch(25% 0.06 258)", "oklch(35% 0.1 258)", "oklch(45% 0.15 258)", "oklch(54% 0.18 258)", "oklch(62% 0.16 258)", "oklch(72% 0.12 250)", "oklch(82% 0.08 245)", "oklch(93% 0.03 245)"] },
+      "keyword-blue-hover": { "role": "primary", "displayName": "Keyword Blue Hover", "light": "#0860c7" },
+      "keyword-blue-text": { "role": "primary", "displayName": "Keyword Blue Text", "light": "#0969da" },
+      "string-green": { "role": "secondary", "displayName": "String Green", "light": "#1a7f37", "tonalRamp": ["oklch(25% 0.05 145)", "oklch(35% 0.08 145)", "oklch(45% 0.12 145)", "oklch(55% 0.15 145)", "oklch(65% 0.17 145)", "oklch(77% 0.17 145)", "oklch(86% 0.1 145)", "oklch(95% 0.04 145)"] },
+      "warning-amber": { "role": "secondary", "displayName": "Warning Amber", "light": "#9a6700", "tonalRamp": ["oklch(25% 0.04 80)", "oklch(35% 0.07 80)", "oklch(48% 0.1 80)", "oklch(58% 0.12 80)", "oklch(68% 0.13 82)", "oklch(79% 0.14 85)", "oklch(88% 0.09 88)", "oklch(95% 0.04 90)"] },
+      "number-violet": { "role": "tertiary", "displayName": "Number Violet", "light": "#8250df", "tonalRamp": ["oklch(25% 0.06 300)", "oklch(35% 0.1 300)", "oklch(45% 0.15 300)", "oklch(55% 0.18 300)", "oklch(65% 0.15 305)", "oklch(76% 0.12 305)", "oklch(86% 0.07 305)", "oklch(95% 0.03 305)"] },
+      "conflict-red": { "role": "tertiary", "displayName": "Conflict Red", "light": "#cf222e", "tonalRamp": ["oklch(25% 0.06 25)", "oklch(35% 0.1 25)", "oklch(45% 0.15 25)", "oklch(55% 0.19 25)", "oklch(64% 0.21 25)", "oklch(74% 0.15 25)", "oklch(85% 0.08 25)", "oklch(95% 0.03 25)"] },
+      "conflict-red-strong": { "role": "tertiary", "displayName": "Conflict Red Strong", "light": "#b62324" },
+      "keyword-blue-soft": { "role": "primary", "displayName": "Keyword Blue Soft", "light": "rgb(9 105 218 / 10%)" },
+      "string-green-soft": { "role": "secondary", "displayName": "String Green Soft", "light": "rgb(26 127 55 / 10%)" },
+      "warning-amber-soft": { "role": "secondary", "displayName": "Warning Amber Soft", "light": "rgb(154 103 0 / 11%)" },
+      "number-violet-soft": { "role": "tertiary", "displayName": "Number Violet Soft", "light": "rgb(130 80 223 / 10%)" },
+      "conflict-red-soft": { "role": "tertiary", "displayName": "Conflict Red Soft", "light": "rgb(207 34 46 / 9%)" }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline", "purpose": "Connection-gate titles only." },
+      "title": { "displayName": "Title", "purpose": "Page title in the page bar and dialog titles." },
+      "body": { "displayName": "Body", "purpose": "Default copy, repo names, dialog messages." },
+      "body-dense": { "displayName": "Body Dense", "purpose": "Controls, nav items, table cells, key-value rows, breadcrumbs." },
+      "meta": { "displayName": "Meta", "purpose": "Field labels, hints, chips, small buttons." },
+      "mono-data": { "displayName": "Mono Data", "purpose": "Paths, branches, upstreams, key-value values, toast detail; tabular figures." },
+      "label": { "displayName": "Label", "purpose": "Uppercase tracked mono heading for panels, sidebar sections, table headers; project keys (600, 0.04em, not uppercased by CSS)." }
+    },
+    "themes": {
+      "default": "dark",
+      "light": "Applied with data-theme=\"light\" on <html>. Settings offers Dark / Light / System; the choice is stored in localStorage key factory.theme and applied by an inline script in index.html before boot."
+    },
+    "shadows": [
+      { "name": "overlay", "value": "0 16px 48px rgb(1 4 9 / 55%), 0 2px 8px rgb(1 4 9 / 40%)", "purpose": "Dialogs and toasts only. Light theme: 0 16px 48px rgb(31 35 40 / 18%), 0 2px 8px rgb(31 35 40 / 10%)." },
+      { "name": "focus-ring", "value": "0 0 0 2px var(--bg), 0 0 0 4px var(--accent-text)", "purpose": "Every :focus-visible element." },
+      { "name": "input-focus-halo", "value": "0 0 0 3px var(--accent-soft)", "purpose": "Focused input, with border shifted to accent text." },
+      { "name": "backdrop", "value": "rgb(1 4 9 / 62%)", "purpose": "Dialog backdrop (light: rgb(31 35 40 / 38%))." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Overlay entry and sidebar collapse." },
+      { "name": "dur-fast", "value": "120ms", "purpose": "Hover and color transitions on buttons, inputs, rows, nav." },
+      { "name": "dur", "value": "180ms", "purpose": "Dialog and toast entry (6-8px rise), sidebar width change." },
+      { "name": "reduced-motion", "value": "1ms", "purpose": "All animation and transition durations under prefers-reduced-motion." }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "40rem", "purpose": "Breadcrumb link and separator hide; .hide-narrow button labels become visually hidden; form rows stack." },
+      { "name": "compact-padding", "value": "56rem", "purpose": "Page bar and body padding drop to 16px." },
+      { "name": "sidebar-rail", "value": "60rem", "purpose": "Sidebar collapses to the 56px icon rail." }
+    ],
+    "layout": {
+      "sidebarWidth": "232px",
+      "sidebarCollapsedWidth": "56px",
+      "pageBarHeight": "56px",
+      "pageBodyMaxWidth": "90rem",
+      "repoGrid": "repeat(auto-fit, minmax(min(19rem, 100%), 1fr)) with no gap; tiles divide with right and bottom borders"
+    },
+    "libraries": {
+      "headless": "@angular/cdk (Dialog, a11y)",
+      "icons": "@lucide/angular, size 16, strokeWidth 1.75",
+      "fonts": "@fontsource-variable/geist, @fontsource-variable/geist-mono (self-hosted)"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one forward action of a view.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>Add repo</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--border-strong, #353d49); border-radius: 6px; background: var(--bg-elevated, #1a212b); color: var(--text, #e6edf3); font: 500 13px/1 'Geist Variable', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; } .ds-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg, #0d1117), 0 0 0 4px var(--accent-text, #79c0ff); } .ds-btn-primary { background: var(--accent, #2766d6); border-color: var(--accent, #2766d6); color: #fff; font-weight: 600; } .ds-btn-primary:hover { background: var(--accent-hover, #3172e0); border-color: var(--accent-hover, #3172e0); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default button: Cancel, Browse, neutral actions.",
+      "html": "<button class=\"ds-btn2\">Cancel</button>",
+      "css": ".ds-btn2 { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--border-strong, #353d49); border-radius: 6px; background: var(--bg-elevated, #1a212b); color: var(--text, #e6edf3); font: 500 13px/1 'Geist Variable', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background 120ms ease; } .ds-btn2:hover { background: var(--bg-hover, #1f2732); } .ds-btn2:active { background: var(--bg-active, #252e3a); } .ds-btn2:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg, #0d1117), 0 0 0 4px var(--accent-text, #79c0ff); }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive action: outlined at rest, filled only on hover or keyboard focus.",
+      "html": "<button class=\"ds-btn-danger\">Delete project</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--danger, #f85149) 55%, transparent); border-radius: 6px; background: transparent; color: var(--danger, #f85149); font: 500 13px/1 'Geist Variable', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; } .ds-btn-danger:hover, .ds-btn-danger:focus-visible { background: var(--danger-strong, #da3633); border-color: var(--danger-strong, #da3633); color: #fff; outline: none; } .ds-btn-danger:focus-visible { box-shadow: 0 0 0 2px var(--bg, #0d1117), 0 0 0 4px var(--accent-text, #79c0ff); }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labelled inset input with hint or inline error.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field-label\" for=\"ds-key\">Key prefix</label><input id=\"ds-key\" class=\"ds-input\" placeholder=\"CF\"><p class=\"ds-field-hint\">2 to 5 capital letters.</p></div>",
+      "css": ".ds-field { display: grid; gap: 4px; max-width: 20rem; } .ds-field-label { font: 500 12px 'Geist Variable', system-ui, sans-serif; color: var(--text-muted, #9aa4af); } .ds-field-hint { margin: 0; font: 12px 'Geist Variable', system-ui, sans-serif; color: var(--text-subtle, #7d8792); } .ds-input { height: 32px; padding: 0 12px; border: 1px solid var(--border-strong, #353d49); border-radius: 6px; background: var(--bg-inset, #0a0d12); color: var(--text, #e6edf3); font: 13px 'Geist Variable', system-ui, sans-serif; transition: border-color 120ms ease, box-shadow 120ms ease; } .ds-input::placeholder { color: var(--text-subtle, #7d8792); } .ds-input:focus { outline: none; border-color: var(--accent-text, #79c0ff); box-shadow: 0 0 0 3px var(--accent-soft, rgb(56 139 253 / 14%)); }"
+    },
+    {
+      "name": "State Chips",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Soft-filled state markers: clean, changes, git, conflicts.",
+      "html": "<div class=\"ds-chips\"><span class=\"ds-chip ds-chip-ok\">Clean</span><span class=\"ds-chip ds-chip-warn\">Changes</span><span class=\"ds-chip ds-chip-violet\">git</span><span class=\"ds-chip ds-chip-danger\">Conflicts</span></div>",
+      "css": ".ds-chips { display: flex; gap: 8px; } .ds-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px; font: 500 12px 'Geist Variable', system-ui, sans-serif; background: var(--bg-hover, #1f2732); color: var(--text-muted, #9aa4af); } .ds-chip-ok { background: var(--ok-soft, rgb(86 211 100 / 12%)); color: var(--ok, #56d364); } .ds-chip-warn { background: var(--warn-soft, rgb(227 179 65 / 13%)); color: var(--warn, #e3b341); } .ds-chip-violet { background: var(--violet-soft, rgb(198 156 244 / 13%)); color: var(--violet, #c69cf4); } .ds-chip-danger { background: var(--danger-soft, rgb(248 81 73 / 13%)); color: var(--danger, #f85149); }"
+    },
+    {
+      "name": "Panel with Repo Tiles",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Seam-divided panel with a mono label heading and border-divided repo tiles.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-h\"><h2 class=\"ds-panel-t\">Repos</h2><span class=\"ds-panel-c\">2</span></header><div class=\"ds-grid\"><div class=\"ds-tile\"><div class=\"ds-tile-h\"><strong>coding-factory</strong><span class=\"ds-chip-w\">Changes</span></div><p class=\"ds-path\">C:\\Users\\dev\\projects\\coding-factory</p><dl class=\"ds-kv\"><dt>Modified</dt><dd>17</dd><dt>Conflicts</dt><dd class=\"ds-zero\">0</dd></dl></div><div class=\"ds-tile\"><div class=\"ds-tile-h\"><strong>sage-ai</strong><span class=\"ds-chip-o\">Clean</span></div><p class=\"ds-path\">C:\\Users\\dev\\projects\\sage-ai</p><dl class=\"ds-kv\"><dt>Modified</dt><dd class=\"ds-zero\">0</dd><dt>Conflicts</dt><dd class=\"ds-zero\">0</dd></dl></div></div></section>",
+      "css": ".ds-panel { border: 1px solid var(--border, #262c36); border-radius: 8px; background: var(--bg-panel, #131922); overflow: hidden; color: var(--text, #e6edf3); font-family: 'Geist Variable', system-ui, sans-serif; } .ds-panel-h { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 16px; border-bottom: 1px solid var(--border, #262c36); } .ds-panel-t { margin: 0; font: 500 11px 'Geist Mono Variable', Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted, #9aa4af); } .ds-panel-c { font: 11px 'Geist Mono Variable', Consolas, monospace; color: var(--text-subtle, #7d8792); } .ds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); margin: 0 -1px -1px 0; } .ds-tile { display: grid; gap: 8px; padding: 16px; border-right: 1px solid var(--border, #262c36); border-bottom: 1px solid var(--border, #262c36); font-size: 14px; } .ds-tile-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-chip-w, .ds-chip-o { height: 22px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; } .ds-chip-w { background: rgb(227 179 65 / 13%); color: #e3b341; } .ds-chip-o { background: rgb(86 211 100 / 12%); color: #56d364; } .ds-path { margin: 0; font: 12px 'Geist Mono Variable', Consolas, monospace; color: var(--text-subtle, #7d8792); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; } .ds-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; font-size: 13px; } .ds-kv dt { color: var(--text-muted, #9aa4af); } .ds-kv dd { margin: 0; text-align: right; font: 12px 'Geist Mono Variable', Consolas, monospace; font-variant-numeric: tabular-nums; } .ds-zero { color: var(--text-subtle, #7d8792); }"
+    },
+    {
+      "name": "Confirmation Dialog",
+      "kind": "custom",
+      "refersTo": "dialog",
+      "description": "Destructive confirm: names the target in mono; focus starts on Cancel.",
+      "html": "<div class=\"ds-dialog\" role=\"alertdialog\" aria-labelledby=\"ds-dt\"><header class=\"ds-dh\"><span class=\"ds-di\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg></span><h2 id=\"ds-dt\" class=\"ds-dtitle\">Remove ai-chat-demo?</h2></header><div class=\"ds-db\"><p>The repo leaves this project. Files on disk are not touched.</p><p class=\"ds-target\">C:\\Users\\dev\\projects\\ai-chat-demo</p></div><footer class=\"ds-df\"><button class=\"ds-dc\">Cancel</button><button class=\"ds-dd\">Remove repo</button></footer></div>",
+      "css": ".ds-dialog { width: 28rem; max-width: 100%; border: 1px solid var(--border-strong, #353d49); border-radius: 8px; background: var(--bg-elevated, #1a212b); box-shadow: 0 16px 48px rgb(1 4 9 / 55%), 0 2px 8px rgb(1 4 9 / 40%); color: var(--text, #e6edf3); font-family: 'Geist Variable', system-ui, sans-serif; } .ds-dh { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; } .ds-di { display: grid; place-items: center; width: 32px; height: 32px; margin-top: -4px; border-radius: 6px; background: var(--danger-soft, rgb(248 81 73 / 13%)); color: var(--danger, #f85149); } .ds-dtitle { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; } .ds-db { padding: 0 20px 16px; font-size: 14px; color: var(--text-muted, #9aa4af); } .ds-db p { margin: 0; } .ds-target { margin-top: 12px !important; padding: 8px 12px; border: 1px solid var(--border, #262c36); border-radius: 6px; background: var(--bg-inset, #0a0d12); font: 12px 'Geist Mono Variable', Consolas, monospace; color: var(--text, #e6edf3); word-break: break-all; } .ds-df { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border, #262c36); } .ds-dc, .ds-dd { height: 32px; padding: 0 12px; border-radius: 6px; font: 500 13px 'Geist Variable', system-ui, sans-serif; cursor: pointer; } .ds-dc { border: 1px solid var(--border-strong, #353d49); background: var(--bg-elevated, #1a212b); color: var(--text, #e6edf3); } .ds-dc:hover { background: var(--bg-hover, #1f2732); } .ds-dd { border: 1px solid color-mix(in srgb, #f85149 55%, transparent); background: transparent; color: var(--danger, #f85149); } .ds-dd:hover, .ds-dd:focus-visible { background: var(--danger-strong, #da3633); border-color: var(--danger-strong, #da3633); color: #fff; } .ds-dc:focus-visible, .ds-dd:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg-elevated, #1a212b), 0 0 0 4px var(--accent-text, #79c0ff); }"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "Bottom-right feedback after an action; tone only in the icon, detail in mono.",
+      "html": "<div class=\"ds-toast\" role=\"status\"><span class=\"ds-ti\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/></svg></span><div class=\"ds-tt\"><p class=\"ds-ttl\">Repo added</p><p class=\"ds-tdt\">C:\\Users\\dev\\projects\\sage-ai</p></div></div>",
+      "css": ".ds-toast { display: flex; align-items: flex-start; gap: 12px; width: 22rem; max-width: 100%; padding: 12px 12px 12px 16px; border: 1px solid var(--border-strong, #353d49); border-radius: 8px; background: var(--bg-elevated, #1a212b); box-shadow: 0 16px 48px rgb(1 4 9 / 55%), 0 2px 8px rgb(1 4 9 / 40%); color: var(--text, #e6edf3); font-family: 'Geist Variable', system-ui, sans-serif; } .ds-ti { display: flex; padding-top: 1px; color: var(--ok, #56d364); } .ds-tt { flex: 1; min-width: 0; } .ds-tt p { margin: 0; } .ds-ttl { font-size: 13px; font-weight: 500; } .ds-tdt { margin-top: 2px !important; font: 12px 'Geist Mono Variable', Consolas, monospace; color: var(--text-muted, #9aa4af); overflow-wrap: anywhere; }"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sidebar rows with mono section label, project keys and a blue-marked active item.",
+      "html": "<nav class=\"ds-nav\"><p class=\"ds-nav-s\">Projects</p><a class=\"ds-nav-i\" href=\"#\"><span class=\"ds-key\">VBA</span>Voice booking agent</a><a class=\"ds-nav-i ds-nav-a\" href=\"#\" aria-current=\"page\"><span class=\"ds-key\">CF</span>coding-factory</a></nav>",
+      "css": ".ds-nav { width: 232px; padding: 0 8px 12px; background: var(--bg-panel, #131922); border-right: 1px solid var(--border, #262c36); font-family: 'Geist Variable', system-ui, sans-serif; } .ds-nav-s { margin: 0; padding: 16px 8px 4px; font: 500 11px 'Geist Mono Variable', Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-subtle, #7d8792); } .ds-nav-i { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 8px; border-radius: 6px; color: var(--text-muted, #9aa4af); font-size: 13px; text-decoration: none; transition: background 120ms ease, color 120ms ease; } .ds-nav-i:hover { background: var(--bg-hover, #1f2732); color: var(--text, #e6edf3); } .ds-nav-i:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg, #0d1117), 0 0 0 4px var(--accent-text, #79c0ff); } .ds-nav-a { background: var(--bg-active, #252e3a); color: var(--text, #e6edf3); font-weight: 500; } .ds-key { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 20px; padding: 0 4px; border: 1px solid var(--border-strong, #353d49); border-radius: 4px; font: 600 11px 'Geist Mono Variable', Consolas, monospace; letter-spacing: 0.04em; color: var(--text, #e6edf3); } .ds-nav-a .ds-key { color: var(--accent-text, #79c0ff); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Graphite Console",
+    "overview": "A dark-first working surface for one developer who keeps it open all day beside the editor. Graphite panels sit one tonal notch above the ground and divide on one-pixel seams; nothing floats except overlays. Color is never decoration: every accent is borrowed from syntax highlighting and carries exactly one kind of state, so a glance across the repo tiles answers \"what needs me\" before any text is read.\n\nDensity is high but calm. Controls are 32px, dense rows are 13px, and machine values (keys, paths, branches, SHAs, counts) sit in Geist Mono with tabular figures so columns of numbers line up without effort. Light theme exists as a full token remap, but dark is the design's home and the default.\n\nThe system rejects the default card grid of soft, shadowed boxes and the grey-plus-one-blue interface with no state language. Destructive actions are made deliberate by form, not by friction alone: they stay outlined until touched, and every confirmation names its exact target.",
+    "keyCharacteristics": [
+      "Dark by default (`:root`); light via `data-theme=\"light\"` on `<html>`, chosen in Settings as Dark / Light / System and stored in localStorage (`factory.theme`), applied by an inline script in `index.html` before Angular boots.",
+      "Tonal layering on 1px seams instead of shadows; shadows only on overlays.",
+      "Five syntax-derived accents, each bound to one state role.",
+      "Geist for UI language, Geist Mono for machine values, tabular figures everywhere numbers appear.",
+      "Panel and section headings as 11px uppercase tracked mono labels.",
+      "Angular CDK (Dialog, a11y) as the headless base; Lucide icons via `@lucide/angular` at 16px, stroke 1.75; fonts self-hosted from `@fontsource-variable`. UI copy in English."
+    ],
+    "rules": [
+      { "name": "The State-Only Color Rule", "body": "An accent appears only to say something about state: blue acts or focuses, green is clean, amber has changes, violet is git or in flight, red conflicts or destroys. If a colored element carries no state, it is grey.", "section": "colors" },
+      { "name": "The Soft Fill Rule", "body": "Chips and callouts use the accent's soft fill (12-14% alpha) with the full accent as text. Never put a solid accent behind a chip.", "section": "colors" },
+      { "name": "The Machine Value Rule", "body": "Keys, paths, branches, SHAs, counts and every figure are Geist Mono with tabular figures. Human sentences never are.", "section": "typography" },
+      { "name": "The Label Is The Heading Rule", "body": "A panel's 11px tracked mono label is that panel's heading, not a kicker above another heading. Do not stack a sans title under it.", "section": "typography" },
+      { "name": "The Seam Not Shadow Rule", "body": "Resting panels, tiles and rows never cast shadows. If two surfaces need separating, add a 1px seam or step the tone.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do read every color, size and radius from the tokens in `src/styles/tokens.css`, so the light theme works without component changes.",
+      "Do bind each accent to its single state role: blue primary/focus/active nav, green clean/success, amber changes/warning, violet git repos and work in flight, red conflicts/destructive.",
+      "Do put keys, paths, branches, SHAs and every figure in Geist Mono with tabular figures.",
+      "Do head panels and sections with the 11px uppercase tracked mono label (0.1em).",
+      "Do divide panels, rows and tiles with 1px seams; let tiled grids divide with borders, not gaps.",
+      "Do keep destructive buttons outlined at rest, filled only on hover or focus, and confirm every destructive action in a dialog that names the target in mono with focus on Cancel.",
+      "Do truncate long paths from the start with `<bdi>` and keep the full value in `title`.",
+      "Do use Lucide icons at 16px, stroke 1.75, `aria-hidden` when decorative.",
+      "Do build overlays and focus management on Angular CDK (Dialog, a11y) through the shared `ui/` components."
+    ],
+    "donts": [
+      "Don't use shadows on resting panels, tiles or cards; shadows are for dialogs and toasts.",
+      "Don't use an accent where nothing about state is being said, and don't introduce a sixth accent.",
+      "Don't fill a destructive button at rest or put focus on the destructive action when a confirmation opens.",
+      "Don't put a sans headline or a kicker/eyebrow above or below a panel label; the label is the heading.",
+      "Don't set human sentences in mono, or machine values in the sans.",
+      "Don't load fonts, icons or assets from a CDN; everything is self-hosted.",
+      "Don't use emoji or text glyphs as icons; use Lucide."
+    ]
+  }
+}

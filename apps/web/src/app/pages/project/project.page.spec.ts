@@ -62,10 +62,11 @@ describe('ProjectPage', () => {
       fixture.detectChanges();
       const text = (fixture.nativeElement as HTMLElement).textContent?.replace(/\s+/g, ' ') ?? '';
       expect(text).toContain('feature/x');
-      expect(text).toContain('(base: main)');
-      expect(text).toContain('1 staged');
-      expect(text).toContain('3 modified');
-      expect(text).toContain('↑2 ↓0');
+      expect(text).toContain('base main');
+      expect(text).toMatch(/Staged\s*1/);
+      expect(text).toMatch(/Modified\s*3/);
+      expect(text).toContain('origin/feature/x');
+      expect(text).toContain('Changes');
     });
     fixture.destroy();
   });

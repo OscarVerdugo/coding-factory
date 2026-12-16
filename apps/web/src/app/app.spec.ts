@@ -89,9 +89,17 @@ describe('ConnectionService and App', () => {
     fixture.detectChanges();
     await flushNext('/api/health', { status: 'ok', version: '0.0.0' });
     await flushNext('/api/me', ME);
+    // The sidebar loads the project list once connected.
+    await flushNext('/api/projects', [
+      { id: 1, name: 'coding-factory', keyPrefix: 'CF', repoCount: 1, createdAt: '' },
+    ]);
     await fixture.whenStable();
     fixture.detectChanges();
-    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    const text = (fixture.nativeElement as HTMLElement).textContent?.replace(/\s+/g, ' ') ?? '';
     expect(text).toContain('Connected as oscar');
+    expect(text).toContain('coding-factory');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.nav-item .key')?.textContent,
+    ).toBe('CF');
   });
 });

@@ -11,3 +11,9 @@ coverage/
 __pycache__/
 .DS_Store
 .vscode/
+
+# Impeccable working files (decision sketches, screenshots, reference images). PRODUCT.md, DESIGN.md and .impeccable/surfaces are kept.
+apps/web/.impeccable/mocks/
+apps/web/.impeccable/questions/
+apps/web/.impeccable/refs/
+apps/web/.impeccable/review/

@@ -8,125 +8,206 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { FsListResponse } from '@factory/shared';
+import {
+  LucideArrowUp,
+  LucideChevronRight,
+  LucideCircleAlert,
+  LucideFolder,
+  LucideFolderGit2,
+  LucideX,
+} from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
+import { UiButton } from '../../ui/button';
 
 /**
  * Lets the user browse folders inside the allowed roots and pick a git repo.
  * The server does the listing, so the browser never sees anything outside the roots.
+ * Opened inside a CDK dialog by the project page.
  */
 @Component({
   selector: 'app-folder-picker',
-  imports: [RouterLink],
+  imports: [
+    RouterLink,
+    UiButton,
+    LucideArrowUp,
+    LucideChevronRight,
+    LucideCircleAlert,
+    LucideFolder,
+    LucideFolderGit2,
+    LucideX,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="backdrop" (click)="cancelled.emit()" aria-hidden="true"></div>
-    <section class="dialog card" role="dialog" aria-modal="true" aria-labelledby="picker-title">
-      <header class="dialog-header">
-        <h3 id="picker-title">Add a repo</h3>
-        <button type="button" class="link" (click)="cancelled.emit()">Close</button>
+    <div class="dialog picker">
+      <header class="dialog__header">
+        <h2 class="dialog__title" id="picker-title">Add a repo</h2>
+        <button
+          ui-button
+          variant="ghost"
+          size="sm"
+          icon
+          type="button"
+          class="picker__close"
+          aria-label="Close"
+          (click)="cancelled.emit()"
+        >
+          <svg lucideX aria-hidden="true"></svg>
+        </button>
       </header>
 
       @if (listing(); as list) {
-        <p class="location">
-          @if (list.path === null) {
-            Allowed roots
-          } @else {
-            <code>{{ list.path }}</code>
-          }
-        </p>
-
-        @if (list.path === null && list.entries.length === 0) {
-          <p class="empty">
-            No allowed roots yet. Add a folder in <a routerLink="/settings">Settings</a>.
-          </p>
-        }
-
-        <ul class="entries">
+        <div class="picker__location">
           @if (list.path !== null) {
-            <li>
-              <button type="button" class="entry" (click)="open(list.parent ?? undefined)">
-                ↑ {{ list.parent === null ? 'Allowed roots' : 'Up' }}
-              </button>
-            </li>
+            <button
+              ui-button
+              size="sm"
+              type="button"
+              [attr.aria-label]="list.parent === null ? 'Back to allowed roots' : 'Up one folder'"
+              (click)="open(list.parent ?? undefined)"
+            >
+              <svg lucideArrowUp aria-hidden="true"></svg>
+              {{ list.parent === null ? 'Allowed roots' : 'Up' }}
+            </button>
+            <code class="picker__path truncate-start" [title]="list.path"
+              ><bdi>{{ list.path }}</bdi></code
+            >
+          } @else {
+            <span class="picker__path">Allowed roots</span>
           }
-          @for (entry of list.entries; track entry.path) {
-            <li>
-              <button type="button" class="entry" (click)="open(entry.path)">
-                {{ entry.name }}
-                @if (entry.isGitRepo) {
-                  <span class="badge">git</span>
-                }
-              </button>
-            </li>
-          }
-        </ul>
-        @if (list.truncated) {
-          <p class="hint">Only the first 500 folders are shown.</p>
-        }
+        </div>
 
-        <footer class="dialog-footer">
+        <div class="picker__list">
+          @if (list.path === null && list.entries.length === 0) {
+            <p class="picker__empty">
+              No allowed roots yet. Add a folder in
+              <a routerLink="/settings" (click)="cancelled.emit()">Settings</a>.
+            </p>
+          } @else if (list.entries.length === 0) {
+            <p class="picker__empty">No folders here.</p>
+          }
+          <ul>
+            @for (entry of list.entries; track entry.path) {
+              <li>
+                <button type="button" class="picker__entry" (click)="open(entry.path)">
+                  @if (entry.isGitRepo) {
+                    <svg lucideFolderGit2 class="picker__git-icon" aria-hidden="true"></svg>
+                  } @else {
+                    <svg lucideFolder class="subtle" aria-hidden="true"></svg>
+                  }
+                  <span class="truncate">{{ entry.name }}</span>
+                  @if (entry.isGitRepo) {
+                    <span class="chip chip--violet">git</span>
+                  }
+                  <svg lucideChevronRight class="picker__chevron" aria-hidden="true"></svg>
+                </button>
+              </li>
+            }
+          </ul>
+          @if (list.truncated) {
+            <p class="picker__empty">Only the first 500 folders are shown.</p>
+          }
+        </div>
+
+        <footer class="dialog__footer">
           @if (list.path !== null && list.isGitRepo) {
-            <button type="button" (click)="picked.emit(list.path)">Add this repo</button>
-          } @else if (list.path !== null) {
-            <span class="hint">Open a folder marked <span class="badge">git</span> to add it.</span>
+            <span class="picker__note">This folder is a git repo.</span>
+            <button ui-button variant="primary" type="button" (click)="picked.emit(list.path)">
+              Add this repo
+            </button>
+          } @else {
+            <span class="picker__note">
+              Open a folder marked <span class="chip chip--violet">git</span> to add it.
+            </span>
+            <button ui-button type="button" (click)="cancelled.emit()">Cancel</button>
           }
         </footer>
       } @else if (!error()) {
-        <p role="status">Loading…</p>
+        <div class="picker__list picker__loading" aria-hidden="true">
+          <span class="skeleton"></span><span class="skeleton"></span
+          ><span class="skeleton" style="width: 60%"></span>
+        </div>
+        <p class="cdk-visually-hidden" role="status">Loading folders…</p>
       }
 
       @if (error(); as message) {
-        <p class="error" role="alert">{{ message }}</p>
+        <p class="callout callout--danger picker__error" role="alert">
+          <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
+        </p>
       }
-    </section>
+    </div>
   `,
   styles: `
-    .backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgb(0 0 0 / 40%);
+    .picker {
+      width: 40rem;
+      height: min(36rem, calc(100vh - 4rem));
     }
-    .dialog {
-      position: fixed;
-      inset: 10vh auto auto 50%;
-      transform: translateX(-50%);
-      width: min(40rem, 92vw);
-      max-height: 80vh;
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
-      z-index: 1;
+    .picker__close {
+      margin-left: auto;
     }
-    .dialog-header,
-    .dialog-footer {
+    .picker__location {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-    }
-    .entries {
-      list-style: none;
-      padding: 0;
-      margin: 0;
-      overflow: auto;
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-    }
-    .entry {
-      width: 100%;
-      text-align: left;
-      background: none;
-      border: 0;
+      gap: var(--space-3);
+      padding: 0 var(--space-5) var(--space-3);
       border-bottom: 1px solid var(--border);
-      padding: 0.5rem 0.75rem;
-      color: inherit;
+    }
+    .picker__path {
+      min-width: 0;
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+    }
+    .picker__list {
+      flex: 1;
+      overflow: auto;
+      padding: var(--space-2);
+    }
+    .picker__entry {
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+      width: 100%;
+      height: 2.25rem;
+      padding: 0 var(--space-3);
+      border: 0;
+      border-radius: var(--radius);
+      background: none;
+      font-size: var(--text-sm);
+      text-align: left;
       cursor: pointer;
     }
-    .entry:hover,
-    .entry:focus-visible {
-      background: var(--surface-2);
+    .picker__entry:hover {
+      background: var(--bg-hover);
     }
-    .location code {
-      word-break: break-all;
+    .picker__git-icon {
+      flex: none;
+      color: var(--violet);
+    }
+    .picker__chevron {
+      margin-left: auto;
+      flex: none;
+      color: var(--text-subtle);
+    }
+    .picker__empty {
+      padding: var(--space-4) var(--space-3);
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+    .picker__note {
+      margin-right: auto;
+      display: flex;
+      align-items: center;
+      gap: var(--space-1);
+      font-size: var(--text-xs);
+      color: var(--text-subtle);
+    }
+    .picker__loading {
+      display: grid;
+      align-content: start;
+      gap: var(--space-4);
+      padding: var(--space-5);
+    }
+    .picker__error {
+      margin: var(--space-3) var(--space-5);
     }
   `,
 })

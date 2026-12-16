@@ -27,11 +27,12 @@ export default tseslint.config(
     rules: {
       '@angular-eslint/component-selector': [
         'error',
-        { type: 'element', prefix: 'app', style: 'kebab-case' },
+        // `ui-` marks the shared design-system components in apps/web/src/app/ui.
+        { type: ['element', 'attribute'], prefix: ['app', 'ui'], style: 'kebab-case' },
       ],
       '@angular-eslint/directive-selector': [
         'error',
-        { type: 'attribute', prefix: 'app', style: 'camelCase' },
+        { type: 'attribute', prefix: ['app', 'ui'], style: 'camelCase' },
       ],
     },
   },
