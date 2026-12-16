@@ -6,7 +6,10 @@
     "lib": ["ES2023", "DOM"],
     "experimentalDecorators": true,
     "importHelpers": true,
-    "noEmit": false
+    "noEmit": false,
+    "paths": {
+      "@factory/shared": ["../../packages/shared/src/index.ts"]
+    }
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,

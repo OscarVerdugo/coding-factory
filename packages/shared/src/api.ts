@@ -28,6 +28,16 @@ export const Settings = z.object({
 });
 export type Settings = z.infer<typeof Settings>;
 
+/** Body of `PATCH /api/settings`. Allowed roots must be existing absolute folders. */
+export const UpdateSettingsRequest = z
+  .object({
+    allowedRoots: z.array(z.string().min(1)).max(50),
+    worktreesDir: z.string().min(1).nullable(),
+    defaultModel: z.string().min(1).nullable(),
+  })
+  .partial();
+export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequest>;
+
 export const MeResponse = z.object({
   user: User,
   settings: Settings,
@@ -39,6 +49,7 @@ export const ApiErrorCode = z.enum([
   'unauthorized',
   'forbidden',
   'not_found',
+  'conflict',
   'internal',
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;

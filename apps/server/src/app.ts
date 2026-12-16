@@ -2,9 +2,12 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { ApiError } from '@factory/shared';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { ExecFn } from './claude/cli';
 import type { Db } from './db';
 import { HttpError } from './http/errors';
 import { registerSecurity } from './http/security';
+import { projectRoutes } from './routes/projects';
+import { settingsRoutes } from './routes/settings';
 import { systemRoutes } from './routes/system';
 
 export interface BuildAppOptions {
@@ -14,6 +17,8 @@ export interface BuildAppOptions {
   extraAllowedOrigins?: string[];
   webDistDir?: string | null;
   logger?: FastifyServerOptions['logger'];
+  /** Replaces the real `claude` binary in tests. */
+  claudeExec?: ExecFn;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -42,6 +47,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(fastifyWebsocket);
   await app.register(systemRoutes, { db: options.db, token: options.token });
+  await app.register(projectRoutes, { db: options.db });
+  await app.register(settingsRoutes, {
+    db: options.db,
+    ...(options.claudeExec ? { claudeExec: options.claudeExec } : {}),
+  });
 
   const webDistDir = options.webDistDir ?? null;
   if (webDistDir !== null) {

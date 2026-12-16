@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import type { HealthResponse, MeResponse, SessionRequest } from '@factory/shared';
+import type { HealthResponse, MeResponse, SessionRequest, Settings } from '@factory/shared';
 import { firstValueFrom } from 'rxjs';
 
 export type ConnectionState =
@@ -19,6 +19,13 @@ export class ConnectionService {
   private readonly http = inject(HttpClient);
   private readonly stateSignal = signal<ConnectionState>({ kind: 'connecting' });
   readonly state = this.stateSignal.asReadonly();
+
+  /** Keeps the cached settings in sync after the Settings page saves them. */
+  updateSettings(settings: Settings): void {
+    this.stateSignal.update((state) =>
+      state.kind === 'connected' ? { ...state, me: { ...state.me, settings } } : state,
+    );
+  }
 
   async connect(
     location: Location = window.location,
