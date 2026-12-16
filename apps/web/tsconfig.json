@@ -1,0 +1,19 @@
+/* Angular compiler options: https://angular.dev/reference/configs/angular-compiler-options */
+{
+  "extends": "../../tsconfig.base.json",
+  "compileOnSave": false,
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "noEmit": false
+  },
+  "angularCompilerOptions": {
+    "enableI18nLegacyMessageIdFormat": false,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true,
+    "strictTemplates": true
+  },
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.spec.json" }]
+}

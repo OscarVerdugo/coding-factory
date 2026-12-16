@@ -236,7 +236,9 @@ WebSocket `/ws`: the client subscribes to topics `update:<id>` and `repo:<id>`. 
 
 ## 11. Security (local, single user)
 
-- Bind `127.0.0.1` only. Random access token created on first launch, stored in the app data folder, required on REST and WebSocket. Strict CORS (only the app's origin). Checks on the `Host` and `Origin` headers against DNS rebinding.
+- Bind `127.0.0.1` only. Random access token created on first launch, stored in the app data folder (`access-token`, mode 600).
+- The server prints a sign-in link with `?token=...`. The UI exchanges it once (`POST /api/session`) for an `HttpOnly; SameSite=Strict` cookie that carries the token, then removes it from the address bar. REST and WebSocket both require the cookie; only `GET /api/health` and `POST /api/session` are public.
+- `Host` must be the loopback address with the server port (against DNS rebinding). `Origin`, when present, must be the server itself or the configured dev origin (`FACTORY_DEV_WEB_ORIGIN`). No CORS headers are sent: in development the Angular dev server proxies `/api` and `/ws`.
 - Child processes only through `execFile`/`spawn` with argument arrays.
 - Every repo path is resolved with `realpath` and must be inside an allowed root. Worktrees live in the app data folder.
 - The app never reads Claude credential files and never passes tokens to the agent.
