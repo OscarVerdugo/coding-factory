@@ -10,15 +10,19 @@
   },
   "private": true,
   "dependencies": {
+    "@angular/cdk": "~22.3.4",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@factory/shared": "*",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@lucide/angular": "^1.93.0",
     "rxjs": "~7.8.0",
-    "tslib": "^2.3.0",
-    "@factory/shared": "*"
+    "tslib": "^2.3.0"
   },
   "devDependencies": {
     "@angular/build": "^22.3.1",

@@ -33,6 +33,13 @@ describe('ProjectsPage', () => {
     return fixture;
   }
 
+  /** The create form renders after the list loads; ngModel registers one task later. */
+  async function formReady(fixture: { detectChanges(): void; whenStable(): Promise<unknown> }) {
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+
   function text(element: HTMLElement): string {
     return element.textContent?.replace(/\s+/g, ' ') ?? '';
   }
@@ -42,8 +49,10 @@ describe('ProjectsPage', () => {
     (await nextRequest(http, '/api/projects')).flush([PROJECT]);
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(text(fixture.nativeElement)).toContain('Voice booking agent');
-    expect(text(fixture.nativeElement)).toContain('2 repos');
+    const row = (fixture.nativeElement as HTMLElement).querySelector('tbody tr');
+    expect(text(row as HTMLElement)).toContain('VBA');
+    expect(text(row as HTMLElement)).toContain('Voice booking agent');
+    expect(row?.querySelector('td.num')?.textContent?.trim()).toBe('2');
   });
 
   it('suggests a key prefix, creates the project and opens it', async () => {
@@ -51,16 +60,17 @@ describe('ProjectsPage', () => {
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
     const fixture = await render();
     (await nextRequest(http, '/api/projects')).flush([]);
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await formReady(fixture);
 
     const element = fixture.nativeElement as HTMLElement;
     const name = element.querySelector<HTMLInputElement>('input[name="name"]');
     name!.value = 'Voice booking agent';
     name!.dispatchEvent(new Event('input'));
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(element.querySelector<HTMLInputElement>('input[name="keyPrefix"]')?.value).toBe('VBA');
+    await vi.waitFor(async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(element.querySelector<HTMLInputElement>('input[name="keyPrefix"]')?.value).toBe('VBA');
+    });
 
     element.querySelector('form')!.dispatchEvent(new Event('submit'));
     const create = await nextRequest(
@@ -71,18 +81,25 @@ describe('ProjectsPage', () => {
     expect(create.request.body).toEqual({ name: 'Voice booking agent', keyPrefix: 'VBA' });
     create.flush(PROJECT);
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(['/projects', 7]));
+    // The sidebar list refreshes after a create.
+    (await nextRequest(http, (req) => req.url === '/api/projects' && req.method === 'GET')).flush([
+      PROJECT,
+    ]);
   });
 
   it('shows the server error when the prefix is taken', async () => {
     const fixture = await render();
     (await nextRequest(http, '/api/projects')).flush([]);
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await formReady(fixture);
     const element = fixture.nativeElement as HTMLElement;
     const name = element.querySelector<HTMLInputElement>('input[name="name"]')!;
     name.value = 'Voice agent';
     name.dispatchEvent(new Event('input'));
-    await fixture.whenStable();
+    await vi.waitFor(async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(element.querySelector<HTMLInputElement>('input[name="keyPrefix"]')?.value).toBe('VA');
+    });
     element.querySelector('form')!.dispatchEvent(new Event('submit'));
     (await nextRequest(http, '/api/projects')).flush(
       { error: 'conflict', message: 'Key prefix VA is already used' },

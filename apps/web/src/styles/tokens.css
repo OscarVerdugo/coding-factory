@@ -1,0 +1,124 @@
+/*
+ * Design tokens. Dark is the default theme; light applies with <html data-theme="light">.
+ * Accents are syntax-derived and only carry state: blue = primary/focus/info,
+ * green = clean/success, amber = changes/warning, violet = work in flight, red = conflict/destructive.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces: each step is one notch lighter. */
+  --bg: #0d1117;
+  --bg-panel: #131922;
+  --bg-elevated: #1a212b;
+  --bg-hover: #1f2732;
+  --bg-active: #252e3a;
+  --bg-inset: #0a0d12;
+
+  /* Seams. */
+  --border: #262c36;
+  --border-strong: #353d49;
+
+  /* Text. */
+  --text: #e6edf3;
+  --text-muted: #9aa4af;
+  --text-subtle: #7d8792;
+  --text-on-accent: #ffffff;
+
+  /* Accents. */
+  --accent: #2766d6;
+  --accent-hover: #3172e0;
+  --accent-text: #79c0ff;
+  --ok: #56d364;
+  --warn: #e3b341;
+  --violet: #c69cf4;
+  --danger: #f85149;
+  --danger-strong: #da3633;
+
+  /* Tinted fills for chips and callouts (accent at low alpha over the ground). */
+  --accent-soft: rgb(56 139 253 / 14%);
+  --ok-soft: rgb(86 211 100 / 12%);
+  --warn-soft: rgb(227 179 65 / 13%);
+  --violet-soft: rgb(198 156 244 / 13%);
+  --danger-soft: rgb(248 81 73 / 13%);
+
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-text);
+  --shadow-overlay: 0 16px 48px rgb(1 4 9 / 55%), 0 2px 8px rgb(1 4 9 / 40%);
+  --backdrop: rgb(1 4 9 / 62%);
+  --skeleton-a: #161c25;
+  --skeleton-b: #1f2732;
+
+  /* Type. */
+  --font-sans: 'Geist Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, monospace;
+  --text-2xs: 0.6875rem; /* 11px: section labels */
+  --text-xs: 0.75rem; /* 12px: meta, chips */
+  --text-sm: 0.8125rem; /* 13px: dense rows, controls */
+  --text-md: 0.875rem; /* 14px: body */
+  --text-lg: 1rem; /* 16px: panel titles */
+  --text-xl: 1.25rem; /* 20px: page titles */
+  --text-2xl: 1.5rem; /* 24px: empty-state and connection headings */
+
+  /* Space: 4px steps. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+
+  --control-h: 2rem; /* 32px */
+  --control-h-sm: 1.75rem; /* 28px */
+  --bar-h: 3.5rem; /* 56px page bar */
+  --sidebar-w: 14.5rem; /* 232px */
+  --sidebar-w-collapsed: 3.5rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f6f8fa;
+  --bg-panel: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-hover: #eef1f4;
+  --bg-active: #e4e8ec;
+  --bg-inset: #f0f3f6;
+
+  --border: #d8dee4;
+  --border-strong: #c3cbd3;
+
+  --text: #1f2328;
+  --text-muted: #57606a;
+  --text-subtle: #66707a;
+
+  --accent: #0969da;
+  --accent-hover: #0860c7;
+  --accent-text: #0969da;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --violet: #8250df;
+  --danger: #cf222e;
+  --danger-strong: #b62324;
+
+  --accent-soft: rgb(9 105 218 / 10%);
+  --ok-soft: rgb(26 127 55 / 10%);
+  --warn-soft: rgb(154 103 0 / 11%);
+  --violet-soft: rgb(130 80 223 / 10%);
+  --danger-soft: rgb(207 34 46 / 9%);
+
+  --focus-ring: 0 0 0 2px var(--bg-panel), 0 0 0 4px var(--accent);
+  --shadow-overlay: 0 16px 48px rgb(31 35 40 / 18%), 0 2px 8px rgb(31 35 40 / 10%);
+  --backdrop: rgb(31 35 40 / 38%);
+  --skeleton-a: #eaeef2;
+  --skeleton-b: #f3f5f7;
+}
