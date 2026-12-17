@@ -196,7 +196,7 @@ const STICK_PX = 48;
         @if (canRun()) {
           <ui-empty-state
             title="Ready to run"
-            description="The agent implements the approved spec in this update's worktree. It can edit files; commands that need approval are denied for now."
+            description="The agent implements the approved spec in this update's worktree. It can edit files; commands that need approval come to you here."
           >
             <svg icon lucideBot aria-hidden="true"></svg>
             <button

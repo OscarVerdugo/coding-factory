@@ -1,6 +1,8 @@
 # 0005: CodeMirror 6 for the spec editor and the diff viewer, with our own Angular wrapper
 
-Status: Accepted (2026-12-16). Validated by a spike at the start of M6.
+Status: Accepted (2026-12-16). M6 (2026-12-17) built the diff viewer with `@codemirror/merge`; the spec editor is still a textarea.
+
+Large-diff check (2026-12-17, `@codemirror/merge` 6.13.0, in Node with jsdom, on this repo's own files): the default diff (`scanLimit: 500`) marked all of `package-lock.json` (11 117 → 11 764 lines, a few added packages) as one changed block; without the limit it took 3.5 s. The viewer now passes a line-first diff through `diffConfig.override` (`apps/web/src/app/editor/line-diff.ts`): each distinct line becomes one symbol, then characters are compared only inside changed blocks. Building both views then took 30 to 76 ms for the lockfiles (7 and 15 changed blocks), 23 ms for a 571 → 845 line component, 360 ms for 11 000 lines with every third line changed and under 600 ms for a full rewrite. Rendering in a real browser is still to be seen.
 
 ## Context
 The app needs:

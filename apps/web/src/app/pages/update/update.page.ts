@@ -27,6 +27,7 @@ import { RISK_LABEL, STATE_INFO, chipClass } from '../../shared/update-state';
 import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { ToastService } from '../../ui/toast';
+import { DiffPanel } from './diff-panel';
 import { RunPanel } from './run-panel';
 import { isActive, logFrom, pendingPermissions, runItems } from './run-view';
 import { Markdown } from '../../shared/markdown';
@@ -35,7 +36,10 @@ import { Markdown } from '../../shared/markdown';
 const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_approved']);
 
 /** States in which the Run tab is what the user came to see. */
-const RUN_FIRST: ReadonlySet<UpdateState> = new Set([
+const RUN_FIRST: ReadonlySet<UpdateState> = new Set(['running']);
+
+/** States with a branch to review: the Diff tab exists and, after the run, comes first. */
+const DIFF_STATES: ReadonlySet<UpdateState> = new Set([
   'running',
   'agent_done',
   'in_review',
@@ -44,12 +48,13 @@ const RUN_FIRST: ReadonlySet<UpdateState> = new Set([
   'merged',
 ]);
 
-type Tab = 'spec' | 'run';
+type Tab = 'spec' | 'run' | 'diff';
 
 @Component({
   selector: 'app-update-page',
   imports: [
     RouterLink,
+    DiffPanel,
     Markdown,
     RunPanel,
     UiButton,
@@ -173,10 +178,47 @@ type Tab = 'spec' | 'run';
                 <span class="dot dot--violet" aria-label="running"></span>
               }
             </button>
+            @if (hasDiff()) {
+              <button
+                ui-button
+                variant="ghost"
+                size="sm"
+                type="button"
+                role="tab"
+                id="tab-diff"
+                aria-controls="tabpanel-diff"
+                class="tab"
+                [class.tab--active]="tab() === 'diff'"
+                [attr.aria-selected]="tab() === 'diff'"
+                [attr.tabindex]="tab() === 'diff' ? 0 : -1"
+                (click)="tab.set('diff')"
+                (keydown)="onTabKey($event)"
+              >
+                Diff
+                @if (u.state === 'in_review' || u.state === 'agent_done') {
+                  <span class="dot dot--accent" aria-label="ready for review"></span>
+                }
+              </button>
+            }
           </div>
         }
 
-        @if (tab() === 'run' && u.state !== 'idea') {
+        @if (tab() === 'diff' && hasDiff()) {
+          <div role="tabpanel" id="tabpanel-diff" aria-labelledby="tab-diff">
+            <!-- CodeMirror is loaded only when the Diff tab opens. -->
+            @defer (on immediate) {
+              <app-diff-panel [update]="u" (stateChanged)="refresh()" />
+            } @loading (minimum 200ms) {
+              <section class="panel" aria-busy="true">
+                <div class="panel__body"><span class="skeleton"></span></div>
+              </section>
+            } @error {
+              <p class="callout callout--danger" role="alert">
+                The diff viewer could not be loaded.
+              </p>
+            }
+          </div>
+        } @else if (tab() === 'run' && u.state !== 'idea') {
           <div role="tabpanel" id="tabpanel-run" aria-labelledby="tab-run">
             <app-run-panel [update]="u" (stateChanged)="refresh()" />
           </div>
@@ -569,6 +611,10 @@ export class UpdatePage {
   protected readonly saving = signal(false);
   protected readonly tab = signal<Tab>('spec');
   protected readonly view = signal<'edit' | 'preview'>('edit');
+  protected readonly hasDiff = computed(() => {
+    const u = this.update();
+    return u !== null && u.branch !== null && DIFF_STATES.has(u.state);
+  });
   /** A `spec` run is drafting: the editor is read-only until it ends. */
   protected readonly specRunActive = signal(false);
   protected readonly drafting = signal(false);
@@ -773,11 +819,18 @@ export class UpdatePage {
     }
   }
 
+  private firstTab(state: UpdateState): Tab {
+    if (RUN_FIRST.has(state) || this.specRunActive()) return 'run';
+    return DIFF_STATES.has(state) ? 'diff' : 'spec';
+  }
+
   /** Arrow keys move between tabs (WAI-ARIA tabs pattern). */
   protected onTabKey(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    const next: Tab = this.tab() === 'spec' ? 'run' : 'spec';
+    const tabs: Tab[] = this.hasDiff() ? ['spec', 'run', 'diff'] : ['spec', 'run'];
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    const next = tabs[(tabs.indexOf(this.tab()) + step + tabs.length) % tabs.length]!;
     this.tab.set(next);
     document.getElementById(`tab-${next}`)?.focus();
   }
@@ -821,7 +874,7 @@ export class UpdatePage {
       const u = await this.api.getUpdate(this.id());
       this.update.set(u);
       await this.loadRunState(u.id);
-      this.tab.set(RUN_FIRST.has(u.state) || this.specRunActive() ? 'run' : 'spec');
+      this.tab.set(this.firstTab(u.state));
       this.loadError.set(null);
       if (u.specPath && u.worktreePath) await this.loadSpec();
     } catch (error) {

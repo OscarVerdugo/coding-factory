@@ -1,5 +1,6 @@
 import {
   AnswerPermissionRequest,
+  RequestChangesRequest,
   SendRunMessageRequest,
   type Run,
   type RunDetail,
@@ -19,6 +20,7 @@ import {
   RUN_SYSTEM_PROMPT,
   SPEC_SYSTEM_PROMPT,
   extractSpec,
+  fixPrompt,
   implementPrompt,
   specDraftPrompt,
 } from '../runs/prompts';
@@ -35,6 +37,13 @@ import {
 } from '../services/updates';
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
+/** States where the user reviews the agent's work. */
+export const REVIEWABLE: ReadonlySet<string> = new Set([
+  'agent_done',
+  'in_review',
+  'ready_to_merge',
+]);
+
 const RunParams = IdParams.extend({ runId: z.coerce.number().int().positive() });
 const PermissionParams = z.object({ requestId: z.string().min(1).max(200) });
 
@@ -90,8 +99,9 @@ export async function runRoutes(
         ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
       },
       onEnd: (reason) => {
-        // done → agent_done. Anything else returns to spec_approved so the user can run again.
-        setUpdate(db, id, { state: reason === 'done' ? 'agent_done' : 'spec_approved' });
+        // done → in_review (agent_done is passed through at once: the diff is ready).
+        // Anything else returns to spec_approved so the user can run again.
+        setUpdate(db, id, { state: reason === 'done' ? 'in_review' : 'spec_approved' });
       },
     });
     setUpdate(db, id, { state: 'running' });
@@ -159,6 +169,60 @@ export async function runRoutes(
     });
     audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
     return reply.code(201).send({ run, update: toUpdate(update, repo) });
+  });
+
+  /**
+   * in_review → running: "Request changes". A `fix` run resumes the agent's last session
+   * with the review; when it ends, however it ends, the update is back in review.
+   */
+  app.post('/api/updates/:id/review/request-changes', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const { comment } = parseInput(RequestChangesRequest, request.body);
+    const { update, repo } = findUpdate(db, owner.id, id);
+    if (!REVIEWABLE.has(update.state)) {
+      throw new HttpError(
+        'conflict',
+        `${update.key} is ${update.state}. Only an update in review can get changes.`,
+      );
+    }
+    if (runs.isRepoBusy(repo.id)) {
+      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
+    }
+    const sessionId = runs.lastSession(id);
+    const spec = sessionId === null ? await readSpec(update) : null;
+    const settings = getSettings(db, owner.id);
+    const run = runs.start({
+      userId: owner.id,
+      updateId: id,
+      repoId: repo.id,
+      kind: 'fix',
+      ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
+      input: {
+        cwd: update.worktreePath!,
+        prompt: fixPrompt(
+          update.key,
+          comment,
+          spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
+        ),
+        permissionMode: 'acceptEdits',
+        appendSystemPrompt: RUN_SYSTEM_PROMPT,
+        allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
+        askPermissions: true,
+        disallowedTools: RUN_DISALLOWED_TOOLS,
+        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+      },
+      onEnd: () => {
+        setUpdate(db, id, { state: 'in_review' });
+      },
+    });
+    setUpdate(db, id, { state: 'running' });
+    audit(db, owner.id, 'review.request_changes', `update:${id}`, {
+      runId: run.id,
+      resumed: sessionId !== null,
+      length: comment.length,
+    });
+    return reply.code(201).send(run);
   });
 
   app.get('/api/updates/:id/runs', async (request): Promise<Run[]> => {

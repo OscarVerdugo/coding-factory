@@ -10,3 +10,4 @@ One file per decision: context, decision, consequences. To change a decision, ad
 | [0004](0004-human-owned-git-actions.md) | Push, merge and destructive git actions are human-only | Accepted |
 | [0005](0005-codemirror-editor-and-diff.md) | CodeMirror 6 for spec editor and diff viewer, own Angular wrapper | Accepted |
 | [0006](0006-permission-bridge-over-stdio.md) | The permission bridge answers the CLI over stdio, not through an MCP script | Accepted |
+| [0007](0007-merge-into-the-base-branch.md) | Merge into the base branch in its clean checkout, or without a working tree | Accepted |

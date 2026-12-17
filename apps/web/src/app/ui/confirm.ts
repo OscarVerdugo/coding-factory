@@ -10,6 +10,10 @@ export interface ConfirmOptions {
   message: string;
   /** The exact thing affected, shown in mono (a path, a name). */
   target?: string;
+  /** Lines listed under the target, in mono: commits, files (ADR 0004: show exactly what happens). */
+  details?: readonly string[];
+  /** Shown above `details`, e.g. "3 commits". */
+  detailsLabel?: string;
   confirmLabel: string;
   tone?: 'danger' | 'default';
 }
@@ -32,6 +36,16 @@ export interface ConfirmOptions {
         <p>{{ data.message }}</p>
         @if (data.target) {
           <p class="confirm__target">{{ data.target }}</p>
+        }
+        @if (data.details?.length) {
+          @if (data.detailsLabel) {
+            <p class="confirm__label">{{ data.detailsLabel }}</p>
+          }
+          <ul class="confirm__details">
+            @for (line of data.details; track $index) {
+              <li class="truncate" [title]="line">{{ line }}</li>
+            }
+          </ul>
         }
       </div>
       <footer class="dialog__footer">
@@ -64,6 +78,23 @@ export interface ConfirmOptions {
     }
     .dialog__header:has(.confirm__icon) .dialog__title {
       padding-top: 0.0625rem;
+    }
+    .confirm__label {
+      margin-top: var(--space-3);
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+    }
+    .confirm__details {
+      margin: var(--space-2) 0 0;
+      padding: var(--space-2) var(--space-3);
+      max-height: 10rem;
+      overflow-y: auto;
+      list-style: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--text-muted);
     }
     .confirm__target {
       margin-top: var(--space-3);
