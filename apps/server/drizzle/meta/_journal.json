@@ -22,6 +22,20 @@
       "when": 1797420179947,
       "tag": "0002_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797495905739,
+      "tag": "0003_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797500092821,
+      "tag": "0004_permission_grants",
+      "breakpoints": true
     }
   ]
 }

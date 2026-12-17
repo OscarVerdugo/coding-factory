@@ -1,0 +1,506 @@
+import type { AgentDriver, RunHandle, StartRunInput } from '@factory/engine';
+import type {
+  EndReason,
+  PermissionDecision,
+  Run,
+  RunDetail,
+  RunEvent,
+  RunKind,
+} from '@factory/shared';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import type { Db } from '../db';
+import { auditLog, permissionGrants, runEvents, runs } from '../db/schema';
+import { HttpError } from '../http/errors';
+import { getOwner } from '../services/owner';
+import { SERVER_RESTART_MESSAGE, endMessage } from './end-message';
+import type { TopicHub } from './hub';
+import { updateTopic } from './hub';
+
+type RunRow = typeof runs.$inferSelect;
+
+export function toRun(row: RunRow): Run {
+  return {
+    id: row.id,
+    updateId: row.updateId,
+    kind: row.kind,
+    status: row.status,
+    sessionId: row.sessionId,
+    model: row.model,
+    claudeVersion: row.claudeVersion,
+    costUsdEstimate: row.costUsdEstimate,
+    numTurns: row.numTurns,
+    durationMs: row.durationMs,
+    endMessage: row.endMessage,
+    startedAt: row.startedAt.toISOString(),
+    endedAt: row.endedAt?.toISOString() ?? null,
+  };
+}
+
+export interface StartRunParams {
+  userId: number;
+  updateId: number;
+  /** One run per repo at a time in v0.1 (design-v0.1 §1). */
+  repoId: number;
+  kind: RunKind;
+  input: StartRunInput;
+  resumeSessionId?: string;
+  /**
+   * Called once when the run ends, before the run row is final. Applies the update's next
+   * state. May return a message for the user that replaces the default end message.
+   */
+  onEnd: (reason: EndReason, result: { lastText: string | null }) => string | null | void;
+}
+
+/** Nobody answered a permission request in time (Oscar's call, 2026-12-17: 10 minutes). */
+export const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
+export const PERMISSION_TIMEOUT_MESSAGE =
+  'Nobody answered this permission request within 10 minutes, so it was denied. Continue without it, or explain what you need in your final message.';
+
+interface PendingPermission {
+  tool: string;
+  rule: string | null;
+  timer: NodeJS.Timeout;
+}
+
+interface ActiveRun {
+  runId: number;
+  userId: number;
+  updateId: number;
+  repoId: number;
+  handle: RunHandle;
+  seq: number;
+  /** Errors of the last turn, for the end message. */
+  lastTurnErrors: string[];
+  /** Final text of the last turn, for run kinds that produce a document (spec). */
+  lastTurnText: string | null;
+  finished: Promise<void>;
+  /** Permission requests waiting for the user. */
+  pending: Map<string, PendingPermission>;
+}
+
+/**
+ * Starts agent runs through the driver, stores their events, publishes them live and
+ * keeps the run row up to date. Runs live in this process: a server restart ends them.
+ */
+export class RunManager {
+  private readonly active = new Map<number, ActiveRun>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly driver: AgentDriver,
+    private readonly hub: TopicHub,
+    private readonly now: () => Date = () => new Date(),
+    private readonly permissionTimeoutMs: number = PERMISSION_TIMEOUT_MS,
+  ) {}
+
+  /**
+   * Runs left open by a previous server process cannot be continued: they end as errors.
+   * Returns them so the caller can restore their updates' state.
+   */
+  recover(): Run[] {
+    const orphans = this.db
+      .select()
+      .from(runs)
+      .where(inArray(runs.status, ['running', 'waiting']))
+      .all();
+    const userId = orphans.length > 0 ? getOwner(this.db).id : 0;
+    return orphans.map((row) => {
+      this.auditRun(userId, row.id, 'run.end', {
+        reason: 'error',
+        endMessage: SERVER_RESTART_MESSAGE,
+      });
+      return toRun(
+        this.db
+          .update(runs)
+          .set({
+            status: 'error',
+            endMessage: SERVER_RESTART_MESSAGE,
+            endedAt: this.now(),
+          })
+          .where(eq(runs.id, row.id))
+          .returning()
+          .get()!,
+      );
+    });
+  }
+
+  isUpdateBusy(updateId: number): boolean {
+    return [...this.active.values()].some((run) => run.updateId === updateId);
+  }
+
+  isRepoBusy(repoId: number): boolean {
+    return [...this.active.values()].some((run) => run.repoId === repoId);
+  }
+
+  start(params: StartRunParams): Run {
+    if (this.isRepoBusy(params.repoId)) {
+      throw new HttpError('conflict', 'Another run is already working in this repo.');
+    }
+    const row = this.db
+      .insert(runs)
+      .values({
+        updateId: params.updateId,
+        kind: params.kind,
+        status: 'running',
+        startedAt: this.now(),
+      })
+      .returning()
+      .get();
+    const handle =
+      params.resumeSessionId !== undefined
+        ? this.driver.resume(params.resumeSessionId, params.input)
+        : this.driver.start(params.input);
+    const active: ActiveRun = {
+      runId: row.id,
+      userId: params.userId,
+      updateId: params.updateId,
+      repoId: params.repoId,
+      handle,
+      seq: 0,
+      lastTurnErrors: [],
+      lastTurnText: null,
+      finished: Promise.resolve(),
+      pending: new Map(),
+    };
+    this.active.set(row.id, active);
+    active.finished = this.consume(active, params);
+    return toRun(row);
+  }
+
+  async sendMessage(runId: number, text: string): Promise<void> {
+    await this.handle(runId).sendUserMessage(text);
+  }
+
+  async interrupt(runId: number): Promise<void> {
+    await this.handle(runId).interrupt();
+  }
+
+  async stop(runId: number): Promise<void> {
+    await this.handle(runId).stop();
+  }
+
+  /** Rules granted with "always for this update", oldest first. */
+  grants(updateId: number): string[] {
+    return this.db
+      .select({ rule: permissionGrants.rule })
+      .from(permissionGrants)
+      .where(eq(permissionGrants.updateId, updateId))
+      .orderBy(asc(permissionGrants.id))
+      .all()
+      .map((row) => row.rule);
+  }
+
+  /**
+   * The user's answer to a pending permission request. `always` also grants the request's
+   * exact rule to the update: later requests that match it in this run, and later runs,
+   * do not ask again.
+   */
+  answerPermission(
+    runId: number,
+    requestId: string,
+    answer: { decision: PermissionDecision; always: boolean },
+  ): void {
+    const active = this.active.get(runId);
+    const pending = active?.pending.get(requestId);
+    if (!active || !pending) {
+      throw new HttpError(
+        'conflict',
+        'This permission request is no longer waiting for an answer.',
+      );
+    }
+    const always = answer.decision === 'allow' && answer.always;
+    if (always && pending.rule === null) {
+      throw new HttpError('bad_request', 'This request has no exact rule to allow always.');
+    }
+    if (
+      !active.handle.answerPermission(requestId, { decision: answer.decision, by: 'user', always })
+    ) {
+      throw new HttpError(
+        'conflict',
+        'This permission request is no longer waiting for an answer.',
+      );
+    }
+    if (always) this.grant(active.updateId, pending.rule!);
+    this.auditRun(active.userId, runId, 'run.permission', {
+      requestId,
+      tool: pending.tool,
+      rule: pending.rule,
+      decision: answer.decision,
+      by: 'user',
+      always,
+    });
+  }
+
+  private grant(updateId: number, rule: string): void {
+    this.db
+      .insert(permissionGrants)
+      .values({ updateId, rule, createdAt: this.now() })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  /** A new request: allowed at once by a grant of the update, or waits for the user until the timeout. */
+  private onPermissionRequest(
+    active: ActiveRun,
+    event: Extract<RunEvent, { type: 'permission.request' }>,
+  ): void {
+    if (event.rule !== null) {
+      const granted = this.db
+        .select({ id: permissionGrants.id })
+        .from(permissionGrants)
+        .where(
+          and(
+            eq(permissionGrants.updateId, active.updateId),
+            eq(permissionGrants.rule, event.rule),
+          ),
+        )
+        .get();
+      if (
+        granted &&
+        active.handle.answerPermission(event.requestId, { decision: 'allow', by: 'rule' })
+      ) {
+        return;
+      }
+    }
+    const timer = setTimeout(() => {
+      if (!active.pending.has(event.requestId)) return;
+      const answered = active.handle.answerPermission(event.requestId, {
+        decision: 'deny',
+        by: 'timeout',
+        message: PERMISSION_TIMEOUT_MESSAGE,
+      });
+      if (answered) {
+        this.auditRun(active.userId, active.runId, 'run.permission', {
+          requestId: event.requestId,
+          tool: event.tool,
+          rule: event.rule,
+          decision: 'deny',
+          by: 'timeout',
+          always: false,
+        });
+      }
+    }, this.permissionTimeoutMs);
+    timer.unref();
+    active.pending.set(event.requestId, { tool: event.tool, rule: event.rule, timer });
+  }
+
+  private clearPending(active: ActiveRun, requestId?: string): void {
+    for (const [id, pending] of active.pending) {
+      if (requestId !== undefined && id !== requestId) continue;
+      clearTimeout(pending.timer);
+      active.pending.delete(id);
+    }
+  }
+
+  /** Waits for a run to end; resolves at once if it is not active. For shutdown and tests. */
+  async settled(runId: number): Promise<void> {
+    await this.active.get(runId)?.finished;
+  }
+
+  async stopAll(): Promise<void> {
+    const running = [...this.active.values()];
+    await Promise.all(running.map((run) => run.handle.stop()));
+    await Promise.all(running.map((run) => run.finished));
+  }
+
+  listRuns(updateId: number): Run[] {
+    return this.db
+      .select()
+      .from(runs)
+      .where(eq(runs.updateId, updateId))
+      .orderBy(desc(runs.id))
+      .all()
+      .map(toRun);
+  }
+
+  getDetail(updateId: number, runId: number): RunDetail {
+    const row = this.db.select().from(runs).where(eq(runs.id, runId)).get();
+    if (!row || row.updateId !== updateId)
+      throw new HttpError('not_found', `Run ${runId} not found`);
+    const events = this.db
+      .select({ seq: runEvents.seq, payload: runEvents.payload, createdAt: runEvents.createdAt })
+      .from(runEvents)
+      .where(eq(runEvents.runId, runId))
+      .orderBy(asc(runEvents.seq))
+      .all()
+      .filter((event) => event.payload !== null)
+      .map((event) => ({
+        seq: event.seq,
+        event: event.payload!,
+        at: event.createdAt.toISOString(),
+      }));
+    return { run: toRun(row), events };
+  }
+
+  /** Returns the newest run of an update that has a session, for `--resume`. */
+  lastSession(updateId: number): string | null {
+    const row = this.db
+      .select({ sessionId: runs.sessionId })
+      .from(runs)
+      .where(eq(runs.updateId, updateId))
+      .orderBy(desc(runs.id))
+      .all()
+      .find((run) => run.sessionId !== null);
+    return row?.sessionId ?? null;
+  }
+
+  private handle(runId: number): RunHandle {
+    const active = this.active.get(runId);
+    if (!active) throw new HttpError('conflict', `Run ${runId} is not active.`);
+    return active.handle;
+  }
+
+  private async consume(active: ActiveRun, params: StartRunParams): Promise<void> {
+    let ended: Extract<RunEvent, { type: 'run.ended' }> | null = null;
+    try {
+      for await (const output of active.handle.output) {
+        const at = this.now();
+        let rawStored = false;
+        for (const event of output.events) {
+          if (event.type === 'message.delta') {
+            this.publishEvent(active, null, event, at);
+            continue;
+          }
+          active.seq += 1;
+          this.db
+            .insert(runEvents)
+            .values({
+              runId: active.runId,
+              seq: active.seq,
+              type: event.type,
+              payload: event,
+              raw: rawStored ? null : output.raw,
+              createdAt: at,
+            })
+            .run();
+          rawStored = true;
+          this.publishEvent(active, active.seq, event, at);
+          if (event.type === 'turn.ended') {
+            active.lastTurnErrors = event.errors;
+            active.lastTurnText = event.text;
+          }
+          if (event.type === 'permission.request') this.onPermissionRequest(active, event);
+          if (event.type === 'permission.resolved') this.clearPending(active, event.requestId);
+          if (event.type === 'run.ended') ended = event;
+          else this.applyEvent(active.runId, event);
+        }
+        if (!rawStored && output.raw !== null) {
+          active.seq += 1;
+          this.db
+            .insert(runEvents)
+            .values({
+              runId: active.runId,
+              seq: active.seq,
+              type: 'raw',
+              payload: null,
+              raw: output.raw,
+              createdAt: at,
+            })
+            .run();
+        }
+      }
+    } catch (error) {
+      ended = {
+        type: 'run.ended',
+        reason: 'error',
+        costUsdEstimate: 0,
+        durationMs: 0,
+        numTurns: 0,
+        exitCode: null,
+        error: `The run failed in the server: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    } finally {
+      this.clearPending(active);
+      this.active.delete(active.runId);
+    }
+    this.finish(active, params, ended);
+  }
+
+  private applyEvent(runId: number, event: RunEvent): void {
+    let changes: Partial<typeof runs.$inferInsert> | null = null;
+    if (event.type === 'run.started') {
+      changes = {
+        sessionId: event.sessionId,
+        model: event.model,
+        claudeVersion: event.claudeVersion,
+      };
+    } else if (event.type === 'turn.ended') {
+      const row = this.db.select().from(runs).where(eq(runs.id, runId)).get()!;
+      changes = {
+        costUsdEstimate: row.costUsdEstimate + event.costUsdEstimate,
+        numTurns: row.numTurns + event.numTurns,
+        ...(event.reason === 'interrupted' ? { status: 'waiting' as const } : {}),
+      };
+    } else if (event.type === 'user.message') {
+      changes = { status: 'running' };
+    }
+    if (changes === null) return;
+    const row = this.db.update(runs).set(changes).where(eq(runs.id, runId)).returning().get()!;
+    this.hub.publish({ type: 'run.changed', topic: updateTopic(row.updateId), run: toRun(row) });
+  }
+
+  private finish(
+    active: ActiveRun,
+    params: StartRunParams,
+    ended: Extract<RunEvent, { type: 'run.ended' }> | null,
+  ): void {
+    const reason: EndReason = ended?.reason ?? 'error';
+    let override: string | null = null;
+    try {
+      override = params.onEnd(reason, { lastText: active.lastTurnText }) ?? null;
+    } catch (error) {
+      override = `The run ended, but applying its result failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    const current = this.db.select().from(runs).where(eq(runs.id, active.runId)).get()!;
+    const row = this.db
+      .update(runs)
+      .set({
+        status: reason,
+        // The driver's totals are authoritative; keep the running sums if it had none.
+        costUsdEstimate:
+          ended && ended.costUsdEstimate > 0 ? ended.costUsdEstimate : current.costUsdEstimate,
+        numTurns: ended && ended.numTurns > 0 ? ended.numTurns : current.numTurns,
+        durationMs: ended?.durationMs ?? null,
+        endMessage:
+          override ??
+          endMessage(reason, {
+            driverError: ended === null ? 'The run ended without a final event.' : ended.error,
+            turnErrors: active.lastTurnErrors,
+          }),
+        endedAt: this.now(),
+      })
+      .where(eq(runs.id, active.runId))
+      .returning()
+      .get()!;
+    const run = toRun(row);
+    this.auditRun(params.userId, row.id, 'run.end', {
+      reason,
+      costUsdEstimate: run.costUsdEstimate,
+      endMessage: run.endMessage,
+    });
+    this.hub.publish({ type: 'run.changed', topic: updateTopic(active.updateId), run });
+  }
+
+  private publishEvent(active: ActiveRun, seq: number | null, event: RunEvent, at: Date): void {
+    this.hub.publish({
+      type: 'run.event',
+      topic: updateTopic(active.updateId),
+      runId: active.runId,
+      seq,
+      event,
+      at: at.toISOString(),
+    });
+  }
+
+  private auditRun(
+    userId: number,
+    runId: number,
+    action: string,
+    details: Record<string, unknown>,
+  ): void {
+    this.db
+      .insert(auditLog)
+      .values({ userId, actor: `run:${runId}`, action, target: `run:${runId}`, details })
+      .run();
+  }
+}

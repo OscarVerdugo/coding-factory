@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   untracked,
@@ -10,8 +11,9 @@ import {
   signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { Risk, Spec, Update } from '@factory/shared';
+import type { Risk, Spec, Update, UpdateState } from '@factory/shared';
 import {
+  LucideBot,
   LucideCheck,
   LucideCircleAlert,
   LucideFileText,
@@ -19,20 +21,39 @@ import {
   LucideSave,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
+import { LiveService } from '../../core/live.service';
 import { ProjectsStore } from '../../core/projects.store';
 import { RISK_LABEL, STATE_INFO, chipClass } from '../../shared/update-state';
 import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { ToastService } from '../../ui/toast';
+import { RunPanel } from './run-panel';
+import { isActive, logFrom, pendingPermissions, runItems } from './run-view';
+import { Markdown } from '../../shared/markdown';
 
 /** States in which the spec can still be edited (design-v0.1 §5). */
 const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_approved']);
+
+/** States in which the Run tab is what the user came to see. */
+const RUN_FIRST: ReadonlySet<UpdateState> = new Set([
+  'running',
+  'agent_done',
+  'in_review',
+  'qa',
+  'ready_to_merge',
+  'merged',
+]);
+
+type Tab = 'spec' | 'run';
 
 @Component({
   selector: 'app-update-page',
   imports: [
     RouterLink,
+    Markdown,
+    RunPanel,
     UiButton,
+    LucideBot,
     LucideCheck,
     LucideCircleAlert,
     LucideFileText,
@@ -111,121 +132,224 @@ const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_appr
           </dl>
         </section>
 
-        <section class="panel" aria-labelledby="spec-title">
-          <div class="panel__header">
-            <h2 class="panel__title" id="spec-title">Spec</h2>
-            @if (u.specPath) {
-              <span class="mono subtle spec-path">{{ u.specPath }}</span>
-            }
-            @if (spec() && editable()) {
-              <span class="panel__actions">
-                @if (dirty()) {
-                  <span class="chip chip--warn">Unsaved</span>
-                } @else if (spec()?.approved) {
-                  <span class="chip chip--ok"
-                    ><svg lucideCheck [size]="12" aria-hidden="true"></svg>Approved</span
-                  >
-                } @else {
-                  <span class="chip">Saved</span>
-                }
-              </span>
-            }
+        @if (u.state !== 'idea') {
+          <div class="tabs" role="tablist" aria-label="Update sections">
+            <button
+              ui-button
+              variant="ghost"
+              size="sm"
+              type="button"
+              role="tab"
+              id="tab-spec"
+              aria-controls="tabpanel-spec"
+              class="tab"
+              [class.tab--active]="tab() === 'spec'"
+              [attr.aria-selected]="tab() === 'spec'"
+              [attr.tabindex]="tab() === 'spec' ? 0 : -1"
+              (click)="tab.set('spec')"
+              (keydown)="onTabKey($event)"
+            >
+              Spec
+            </button>
+            <button
+              ui-button
+              variant="ghost"
+              size="sm"
+              type="button"
+              role="tab"
+              id="tab-run"
+              aria-controls="tabpanel-run"
+              class="tab"
+              [class.tab--active]="tab() === 'run'"
+              [attr.aria-selected]="tab() === 'run'"
+              [attr.tabindex]="tab() === 'run' ? 0 : -1"
+              (click)="tab.set('run')"
+              (keydown)="onTabKey($event)"
+            >
+              Run
+              @if (waitingOnYou().size > 0) {
+                <span class="dot dot--warn" aria-label="needs your answer"></span>
+              } @else if (u.state === 'running' || specRunActive()) {
+                <span class="dot dot--violet" aria-label="running"></span>
+              }
+            </button>
           </div>
+        }
 
-          @switch (u.state) {
-            @case ('idea') {
-              <div class="panel__body start">
-                @if (u.notes) {
-                  <p class="notes">{{ u.notes }}</p>
-                } @else {
-                  <p class="muted">No notes. The spec starts from a blank goal.</p>
-                }
-                <div class="start__row">
-                  <p class="subtle start__text">
-                    Creates a branch from <span class="mono">{{ u.baseBranch }}</span> in its own
-                    worktree, then writes <span class="mono">specs/{{ u.key }}.md</span> there. Your
-                    checkout of {{ u.repoName }} is not touched.
-                  </p>
+        @if (tab() === 'run' && u.state !== 'idea') {
+          <div role="tabpanel" id="tabpanel-run" aria-labelledby="tab-run">
+            <app-run-panel [update]="u" (stateChanged)="refresh()" />
+          </div>
+        } @else {
+          <section class="panel" aria-labelledby="spec-title" role="tabpanel" id="tabpanel-spec">
+            <div class="panel__header">
+              <h2 class="panel__title" id="spec-title">Spec</h2>
+              @if (u.specPath) {
+                <span class="mono subtle spec-path">{{ u.specPath }}</span>
+              }
+              @if (spec() && u.state !== 'idea' && u.state !== 'discarded') {
+                <div class="segmented spec-view" role="group" aria-label="Spec view">
                   <button
-                    ui-button
-                    variant="primary"
                     type="button"
-                    [loading]="busy()"
-                    (click)="startSpec()"
+                    class="segmented__item"
+                    [attr.aria-pressed]="view() === 'edit'"
+                    (click)="view.set('edit')"
                   >
-                    <svg lucideFileText aria-hidden="true"></svg>Start spec
+                    {{ editable() ? 'Edit' : 'Source' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="segmented__item"
+                    [attr.aria-pressed]="view() === 'preview'"
+                    (click)="view.set('preview')"
+                  >
+                    Preview
                   </button>
                 </div>
-              </div>
-            }
-            @case ('discarded') {
-              <div class="panel__body">
-                <p class="muted">
-                  Discarded. The worktree was removed.
-                  @if (u.branch) {
-                    The branch <span class="mono">{{ u.branch }}</span> is still in
-                    {{ u.repoName }}.
-                  }
-                </p>
-              </div>
-            }
-            @default {
-              @if (specError(); as message) {
-                <p class="callout callout--danger spec-error" role="alert">
-                  <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
-                </p>
-              } @else if (spec()) {
-                <label class="cdk-visually-hidden" for="spec-editor">Spec markdown</label>
-                <textarea
-                  id="spec-editor"
-                  class="editor"
-                  spellcheck="false"
-                  [readOnly]="!editable()"
-                  [value]="draft()"
-                  (input)="draft.set($any($event.target).value)"
-                  (keydown)="onEditorKey($event)"
-                ></textarea>
-                @if (editable()) {
-                  <div class="panel__footer spec-footer">
-                    <span class="subtle spec-hint">
-                      @if (u.state === 'spec_approved') {
-                        Saving a change sends the spec back to draft for approval.
-                      } @else {
-                        Approve when the goal and acceptance criteria are right. Ctrl+S saves.
-                      }
-                    </span>
-                    <button
-                      ui-button
-                      type="button"
-                      [disabled]="!dirty()"
-                      [loading]="saving()"
-                      (click)="save()"
+              }
+              @if (spec() && editable()) {
+                <span class="panel__actions">
+                  @if (dirty()) {
+                    <span class="chip chip--warn">Unsaved</span>
+                  } @else if (spec()?.approved) {
+                    <span class="chip chip--ok"
+                      ><svg lucideCheck [size]="12" aria-hidden="true"></svg>Approved</span
                     >
-                      <svg lucideSave aria-hidden="true"></svg>Save
-                    </button>
-                    @if (u.state === 'spec_draft') {
+                  } @else {
+                    <span class="chip">Saved</span>
+                  }
+                </span>
+              }
+            </div>
+
+            @switch (u.state) {
+              @case ('idea') {
+                <div class="panel__body start">
+                  @if (u.notes) {
+                    <p class="notes">{{ u.notes }}</p>
+                  } @else {
+                    <p class="muted">No notes. The spec starts from a blank goal.</p>
+                  }
+                  <div class="start__row">
+                    <p class="subtle start__text">
+                      Creates a branch from <span class="mono">{{ u.baseBranch }}</span> in its own
+                      worktree, then writes <span class="mono">specs/{{ u.key }}.md</span> there.
+                      Your checkout of {{ u.repoName }} is not touched. The agent drafts it by
+                      reading the repo, without changing anything.
+                    </p>
+                    <span class="start__actions">
+                      <button ui-button type="button" [disabled]="busy()" (click)="startSpec()">
+                        <svg lucideFileText aria-hidden="true"></svg>Write it myself
+                      </button>
                       <button
                         ui-button
                         variant="primary"
                         type="button"
-                        [disabled]="dirty() || saving()"
-                        [title]="dirty() ? 'Save first' : ''"
                         [loading]="busy()"
-                        (click)="approve()"
+                        (click)="draftWithAgent()"
                       >
-                        <svg lucideCheck aria-hidden="true"></svg>Approve spec
+                        <svg lucideBot aria-hidden="true"></svg>Draft with agent
                       </button>
-                    }
+                    </span>
                   </div>
-                }
-              } @else {
-                <div class="panel__body" aria-busy="true">
-                  <span class="skeleton"></span>
                 </div>
               }
+              @case ('discarded') {
+                <div class="panel__body">
+                  <p class="muted">
+                    Discarded. The worktree was removed.
+                    @if (u.branch) {
+                      The branch <span class="mono">{{ u.branch }}</span> is still in
+                      {{ u.repoName }}.
+                    }
+                  </p>
+                </div>
+              }
+              @default {
+                @if (specError(); as message) {
+                  <p class="callout callout--danger spec-error" role="alert">
+                    <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
+                  </p>
+                } @else if (spec()) {
+                  @if (specRunActive()) {
+                    <div class="drafting" role="status">
+                      <span class="dot dot--violet" aria-hidden="true"></span>
+                      <span
+                        >The agent is drafting this spec. It appears here when the run ends.</span
+                      >
+                      <button ui-button size="sm" type="button" (click)="tab.set('run')">
+                        Watch run
+                      </button>
+                    </div>
+                  }
+                  @if (view() === 'preview') {
+                    <app-markdown class="panel__body preview" [source]="draft()" />
+                  } @else {
+                    <label class="cdk-visually-hidden" for="spec-editor">Spec markdown</label>
+                    <textarea
+                      id="spec-editor"
+                      class="editor"
+                      spellcheck="false"
+                      [readOnly]="!editable()"
+                      [value]="draft()"
+                      (input)="draft.set($any($event.target).value)"
+                      (keydown)="onEditorKey($event)"
+                    ></textarea>
+                  }
+                  @if (editable()) {
+                    <div class="panel__footer spec-footer">
+                      <span class="subtle spec-hint">
+                        @if (u.state === 'spec_approved') {
+                          Saving a change sends the spec back to draft for approval.
+                        } @else {
+                          Approve when the goal and acceptance criteria are right. Ctrl+S saves.
+                        }
+                      </span>
+                      @if (u.state === 'spec_draft') {
+                        <button
+                          ui-button
+                          type="button"
+                          [disabled]="dirty() || saving()"
+                          [title]="dirty() ? 'Save first' : ''"
+                          [loading]="drafting()"
+                          (click)="draftWithAgent()"
+                        >
+                          <svg lucideBot aria-hidden="true"></svg>Draft with agent
+                        </button>
+                      }
+                      <button
+                        ui-button
+                        type="button"
+                        [disabled]="!dirty()"
+                        [loading]="saving()"
+                        (click)="save()"
+                      >
+                        <svg lucideSave aria-hidden="true"></svg>Save
+                      </button>
+                      @if (u.state === 'spec_draft') {
+                        <button
+                          ui-button
+                          variant="primary"
+                          type="button"
+                          [disabled]="dirty() || saving()"
+                          [title]="dirty() ? 'Save first' : ''"
+                          [loading]="busy()"
+                          (click)="approve()"
+                        >
+                          <svg lucideCheck aria-hidden="true"></svg>Approve spec
+                        </button>
+                      }
+                    </div>
+                  }
+                } @else {
+                  <div class="panel__body" aria-busy="true">
+                    <span class="skeleton"></span>
+                  </div>
+                }
+              }
             }
-          }
-        </section>
+          </section>
+        }
 
         @if (u.state !== 'discarded' && u.state !== 'merged') {
           <section class="panel danger-zone" aria-labelledby="danger-title">
@@ -259,6 +383,19 @@ const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_appr
     </div>
   `,
   styles: `
+    .tabs {
+      display: flex;
+      gap: var(--space-1);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: var(--space-1);
+    }
+    .tab {
+      color: var(--text-muted);
+    }
+    .tab--active {
+      background: var(--bg-active);
+      color: var(--text);
+    }
     .crumb-project {
       max-width: 14rem;
       overflow: hidden;
@@ -325,6 +462,33 @@ const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_appr
       justify-content: space-between;
       flex-wrap: wrap;
     }
+    .start__actions {
+      display: flex;
+      gap: var(--space-2);
+      flex-wrap: wrap;
+    }
+    .spec-view {
+      margin-left: auto;
+    }
+    .spec-view + .panel__actions {
+      margin-left: var(--space-3);
+    }
+    .drafting {
+      display: flex;
+      align-items: center;
+      gap: var(--space-3);
+      padding: var(--space-3) var(--space-4);
+      border-bottom: 1px solid var(--border);
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+    .drafting button {
+      margin-left: auto;
+    }
+    .preview {
+      display: block;
+      min-height: 28rem;
+    }
     .start__text {
       max-width: 60ch;
       font-size: var(--text-xs);
@@ -387,6 +551,7 @@ export class UpdatePage {
   private readonly store = inject(ProjectsStore);
   private readonly confirmer = inject(ConfirmService);
   private readonly toast = inject(ToastService);
+  private readonly live = inject(LiveService);
 
   /** Route parameter, bound by the router (`withComponentInputBinding`). */
   readonly id = input.required({ transform: numberAttribute });
@@ -402,6 +567,13 @@ export class UpdatePage {
   /** Editor content; differs from `spec().content` while there are unsaved changes. */
   protected readonly draft = signal('');
   protected readonly saving = signal(false);
+  protected readonly tab = signal<Tab>('spec');
+  protected readonly view = signal<'edit' | 'preview'>('edit');
+  /** A `spec` run is drafting: the editor is read-only until it ends. */
+  protected readonly specRunActive = signal(false);
+  protected readonly drafting = signal(false);
+  /** Permission requests of the active run waiting for the user. */
+  protected readonly waitingOnYou = signal<ReadonlySet<string>>(new Set());
   protected readonly busy = signal(false);
 
   protected readonly risks: readonly Risk[] = ['low', 'medium', 'high'];
@@ -409,7 +581,7 @@ export class UpdatePage {
 
   protected readonly editable = computed(() => {
     const u = this.update();
-    return u !== null && EDITABLE.has(u.state);
+    return u !== null && EDITABLE.has(u.state) && !this.specRunActive();
   });
   protected readonly dirty = computed(() => {
     const s = this.spec();
@@ -434,10 +606,36 @@ export class UpdatePage {
         this.spec.set(null);
         this.specError.set(null);
         this.draft.set('');
+        this.specRunActive.set(false);
+        this.waitingOnYou.set(new Set());
+        this.stopLive?.();
+        // A run that ends changes the update's state and, for a spec draft, the spec itself.
+        this.stopLive = this.live.subscribe(`update:${this.id()}`, {
+          onMessage: (m) => {
+            if (m.type === 'run.event' && m.event.type === 'permission.request') {
+              const id = m.event.requestId;
+              this.waitingOnYou.update((ids) => new Set(ids).add(id));
+            } else if (m.type === 'run.event' && m.event.type === 'permission.resolved') {
+              const id = m.event.requestId;
+              this.waitingOnYou.update((ids) => {
+                const next = new Set(ids);
+                next.delete(id);
+                return next;
+              });
+            } else if (m.type === 'run.changed' && !isActive(m.run.status)) {
+              this.waitingOnYou.set(new Set());
+              void this.refresh();
+            }
+          },
+          onReconnect: () => void this.refresh(),
+        });
         void this.load();
       });
     });
+    inject(DestroyRef).onDestroy(() => this.stopLive?.());
   }
+
+  private stopLive: (() => void) | null = null;
 
   /** Read by the route's `canDeactivate` guard. */
   hasUnsavedChanges(): boolean {
@@ -502,12 +700,86 @@ export class UpdatePage {
       this.update.set(await this.api.approveSpec(u.id, s.hash));
       this.spec.set({ ...s, approved: true });
       this.toast.success('Spec approved', `${u.key} is ready to run`);
+      this.tab.set('run');
     } catch (error) {
       this.toast.error('Could not approve the spec', errorMessage(error));
       await this.loadSpec();
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Reloads the update after a run started or ended on the server. */
+  protected async refresh(): Promise<void> {
+    const u = this.update();
+    if (!u) return;
+    try {
+      const fresh = await this.api.getUpdate(u.id);
+      this.update.set(fresh);
+      const wasDrafting = this.specRunActive();
+      await this.loadRunState(fresh.id);
+      if (fresh.specPath && fresh.worktreePath && !this.dirty()) await this.loadSpec();
+      if (wasDrafting && !this.specRunActive()) this.tab.set('spec');
+    } catch (error) {
+      this.toast.error('Could not refresh the update', errorMessage(error));
+    }
+  }
+
+  /** Starts a read-only `spec` run; starts the spec first when the update is an idea. */
+  protected async draftWithAgent(): Promise<void> {
+    const u = this.update();
+    if (!u || this.drafting() || this.busy()) return;
+    if (u.state === 'spec_draft') {
+      const ok = await this.confirmer.confirm({
+        title: 'Replace the spec with a new draft?',
+        message:
+          'The agent reads the repo and the current spec, then writes a new version over it. Your saved text is its starting point.',
+        target: u.specPath ?? u.key,
+        confirmLabel: 'Draft with agent',
+      });
+      if (!ok) return;
+    }
+    this.drafting.set(true);
+    this.busy.set(true);
+    try {
+      const { update } = await this.api.draftSpec(u.id);
+      this.update.set(update);
+      this.specRunActive.set(true);
+      this.tab.set('run');
+      if (!this.spec()) await this.loadSpec();
+    } catch (error) {
+      this.toast.error('Could not start the draft', errorMessage(error));
+    } finally {
+      this.drafting.set(false);
+      this.busy.set(false);
+    }
+  }
+
+  private async loadRunState(updateId: number): Promise<void> {
+    try {
+      const runs = await this.api.listRuns(updateId);
+      const active = runs.find((r) => isActive(r.status));
+      this.specRunActive.set(active?.kind === 'spec');
+      if (active) {
+        const detail = await this.api.getRun(updateId, active.id);
+        const pending = pendingPermissions(runItems(logFrom(detail.events)));
+        this.waitingOnYou.set(new Set(pending.map((p) => p.requestId)));
+      } else {
+        this.waitingOnYou.set(new Set());
+      }
+    } catch {
+      // The Run tab shows run errors; the spec stays usable.
+      this.specRunActive.set(false);
+    }
+  }
+
+  /** Arrow keys move between tabs (WAI-ARIA tabs pattern). */
+  protected onTabKey(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next: Tab = this.tab() === 'spec' ? 'run' : 'spec';
+    this.tab.set(next);
+    document.getElementById(`tab-${next}`)?.focus();
   }
 
   protected async setRisk(value: string): Promise<void> {
@@ -548,6 +820,8 @@ export class UpdatePage {
     try {
       const u = await this.api.getUpdate(this.id());
       this.update.set(u);
+      await this.loadRunState(u.id);
+      this.tab.set(RUN_FIRST.has(u.state) || this.specRunActive() ? 'run' : 'spec');
       this.loadError.set(null);
       if (u.specPath && u.worktreePath) await this.loadSpec();
     } catch (error) {

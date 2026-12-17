@@ -9,101 +9,49 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { Db } from '../db';
 import { projects, repos, updates } from '../db/schema';
 import { resolveInsideRoots } from '../fs/paths';
-import { addWorktree, branchExists, gitErrorLine, removeWorktree } from '../git/git';
+import { gitErrorLine, removeWorktree } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
 import { audit, getOwner, getSettings } from '../services/owner';
-import { branchName, sha256, specTemplate } from '../services/specs';
+import { sha256 } from '../services/specs';
+import {
+  findUpdate as findOwned,
+  readSpec,
+  setUpdate as setRow,
+  specFile,
+  startSpecFiles,
+  toUpdate,
+} from '../services/updates';
+import type { RunManager } from '../runs/run-manager';
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
-
-type UpdateRow = typeof updates.$inferSelect;
-type RepoRow = typeof repos.$inferSelect;
 
 export interface UpdateRoutesOptions {
   db: Db;
   /** Used when the user has not set a worktrees folder in Settings. */
   defaultWorktreesDir: string;
-}
-
-function toUpdate(row: UpdateRow, repo: RepoRow): Update {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    repoId: row.repoId,
-    repoName: repo.name,
-    key: row.key,
-    title: row.title,
-    notes: row.notes,
-    state: row.state,
-    risk: row.risk ?? null,
-    branch: row.branch,
-    baseBranch: repo.baseBranch,
-    worktreePath: row.worktreePath,
-    specPath: row.specPath,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
+  runs: RunManager;
 }
 
 export async function updateRoutes(
   app: FastifyInstance,
-  { db, defaultWorktreesDir }: UpdateRoutesOptions,
+  { db, defaultWorktreesDir, runs }: UpdateRoutesOptions,
 ): Promise<void> {
-  /** An update of the owner with its repo, joined through the project so ownership is checked. */
-  function findUpdate(userId: number, id: number): { update: UpdateRow; repo: RepoRow } {
-    const row = db
-      .select({ update: updates, repo: repos })
-      .from(updates)
-      .innerJoin(repos, eq(updates.repoId, repos.id))
-      .innerJoin(projects, eq(updates.projectId, projects.id))
-      .where(and(eq(updates.id, id), eq(projects.userId, userId)))
-      .get();
-    if (!row) throw new HttpError('not_found', `Update ${id} not found`);
-    return row;
-  }
-
-  function setUpdate(id: number, changes: Partial<typeof updates.$inferInsert>): UpdateRow {
-    const row = db
-      .update(updates)
-      .set({ ...changes, updatedAt: new Date() })
-      .where(eq(updates.id, id))
-      .returning()
-      .get();
-    if (!row) throw new HttpError('not_found', `Update ${id} not found`);
-    return row;
-  }
-
-  /** Absolute path of the spec file, after checking the worktree still exists. */
-  function specFile(update: UpdateRow): string {
-    if (update.worktreePath === null || update.specPath === null) {
-      throw new HttpError('conflict', `${update.key} has no spec yet. Start the spec first.`);
-    }
-    if (!existsSync(update.worktreePath)) {
+  const findUpdate = (userId: number, id: number) => findOwned(db, userId, id);
+  const setUpdate = (id: number, changes: Parameters<typeof setRow>[2]) => setRow(db, id, changes);
+  /** The spec and the worktree stay still while an agent works on the update. */
+  const refuseWhileRunning = (update: { id: number; key: string }): void => {
+    if (runs.isUpdateBusy(update.id)) {
       throw new HttpError(
         'conflict',
-        `The worktree of ${update.key} is missing: ${update.worktreePath}`,
+        `An agent is working on ${update.key}. Wait for it or stop the run.`,
       );
     }
-    return join(update.worktreePath, update.specPath);
-  }
-
-  async function readSpec(update: UpdateRow): Promise<Spec> {
-    const file = specFile(update);
-    let content: string;
-    try {
-      content = await readFile(file, 'utf8');
-    } catch {
-      throw new HttpError('conflict', `The spec file of ${update.key} is missing: ${file}`);
-    }
-    const hash = sha256(content);
-    return { content, hash, approved: update.specHashApproved === hash };
-  }
+  };
 
   app.get('/api/projects/:id/updates', async (request): Promise<Update[]> => {
     const owner = getOwner(db);
@@ -203,43 +151,7 @@ export async function updateRoutes(
       throw new HttpError('conflict', `The spec of ${update.key} was already started`);
     }
 
-    const settingsRow = getSettings(db, owner.id);
-    // Roots can change after a repo was added: check again before running git.
-    const repoPath = resolveInsideRoots(repo.path, settingsRow.allowedRoots);
-    const branch = branchName(update.key, update.title);
-    if (await branchExists(repoPath, branch)) {
-      throw new HttpError('conflict', `Branch ${branch} already exists in ${repo.name}`);
-    }
-    if (!(await branchExists(repoPath, repo.baseBranch))) {
-      throw new HttpError(
-        'conflict',
-        `Base branch ${repo.baseBranch} does not exist in ${repo.name}`,
-      );
-    }
-
-    const worktreesDir = settingsRow.worktreesDir ?? defaultWorktreesDir;
-    const worktreePath = join(worktreesDir, String(repo.id), update.key);
-    if (existsSync(worktreePath)) {
-      throw new HttpError('conflict', `The worktree folder already exists: ${worktreePath}`);
-    }
-    await mkdir(dirname(worktreePath), { recursive: true });
-    try {
-      await addWorktree(repoPath, worktreePath, branch, repo.baseBranch);
-    } catch (error) {
-      throw new HttpError('conflict', `Could not create the worktree: ${gitErrorLine(error)}`);
-    }
-
-    const specPath = `specs/${update.key}.md`;
-    const file = join(worktreePath, specPath);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(
-      file,
-      specTemplate(update.key, update.title, update.notes, update.risk),
-      'utf8',
-    );
-
-    const row = setUpdate(id, { state: 'spec_draft', branch, worktreePath, specPath });
-    audit(db, owner.id, 'update.spec.start', `update:${id}`, { branch, worktreePath });
+    const row = await startSpecFiles(db, owner.id, update, repo, defaultWorktreesDir);
     return toUpdate(row, repo);
   });
 
@@ -255,6 +167,7 @@ export async function updateRoutes(
     const { id } = parseInput(IdParams, request.params);
     const body = parseInput(SaveSpecRequest, request.body);
     const { update } = findUpdate(owner.id, id);
+    refuseWhileRunning(update);
     if (update.state !== 'spec_draft' && update.state !== 'spec_approved') {
       throw new HttpError(
         'conflict',
@@ -281,6 +194,7 @@ export async function updateRoutes(
     const { id } = parseInput(IdParams, request.params);
     const body = parseInput(ApproveSpecRequest, request.body);
     const { update, repo } = findUpdate(owner.id, id);
+    refuseWhileRunning(update);
     if (update.state !== 'spec_draft') {
       throw new HttpError('conflict', `${update.key} is ${update.state}, not a spec draft`);
     }
@@ -303,6 +217,9 @@ export async function updateRoutes(
     const { update, repo } = findUpdate(owner.id, id);
     if (update.state === 'discarded' || update.state === 'merged') {
       throw new HttpError('conflict', `${update.key} is already ${update.state}`);
+    }
+    if (update.state === 'running' || runs.isUpdateBusy(update.id)) {
+      throw new HttpError('conflict', `An agent is working on ${update.key}. Stop the run first.`);
     }
     if (update.worktreePath !== null && existsSync(update.worktreePath)) {
       const repoPath = resolveInsideRoots(repo.path, getSettings(db, owner.id).allowedRoots);

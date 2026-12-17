@@ -1,5 +1,6 @@
 import {
   SessionRequest,
+  WsClientMessage,
   type HealthResponse,
   type MeResponse,
   type WsHello,
@@ -10,17 +11,19 @@ import { VERSION } from '../config';
 import type { Db } from '../db';
 import { settings, users } from '../db/schema';
 import { HttpError, parseInput } from '../http/errors';
+import type { TopicHub } from '../runs/hub';
 import { sessionCookie } from '../http/security';
 import { tokensMatch } from '../token';
 
 export interface SystemRoutesOptions {
   db: Db;
   token: string;
+  hub: TopicHub;
 }
 
 export async function systemRoutes(
   app: FastifyInstance,
-  { db, token }: SystemRoutesOptions,
+  { db, token, hub }: SystemRoutesOptions,
 ): Promise<void> {
   app.get('/api/health', async (): Promise<HealthResponse> => ({ status: 'ok', version: VERSION }));
 
@@ -52,5 +55,19 @@ export async function systemRoutes(
   app.get('/ws', { websocket: true }, (socket) => {
     const hello: WsHello = { type: 'hello', version: VERSION };
     socket.send(JSON.stringify(hello));
+    // Single local user (ADR 0001): an authenticated client may follow any update's topic.
+    socket.on('message', (data: Buffer) => {
+      let message: WsClientMessage;
+      try {
+        const parsed = WsClientMessage.safeParse(JSON.parse(data.toString('utf8')));
+        if (!parsed.success) return;
+        message = parsed.data;
+      } catch {
+        return;
+      }
+      if (message.type === 'subscribe') hub.subscribe(message.topic, socket);
+      else hub.unsubscribe(message.topic, socket);
+    });
+    socket.on('close', () => hub.drop(socket));
   });
 }

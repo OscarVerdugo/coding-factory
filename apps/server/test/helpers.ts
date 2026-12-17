@@ -1,3 +1,4 @@
+import { FakeDriver, loadFixture, type AgentDriver } from '@factory/engine';
 import { SESSION_COOKIE } from '@factory/shared';
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../src/app';
 import type { ExecFn } from '../src/claude/cli';
-import { openDb } from '../src/db';
+import { openDb, type Db } from '../src/db';
 
 export const PORT = 4317;
 export const TOKEN = 'a'.repeat(43);
@@ -57,22 +58,36 @@ export { git };
 
 export interface TestApp {
   app: FastifyInstance;
+  /** The app's database, to set up states the API cannot reach yet. */
+  db: Db;
   /** Request with a valid session and the right Host header. */
   call: (options: InjectOptions) => Promise<LightMyRequestResponse>;
   close: () => Promise<void>;
 }
 
-export async function makeApp(claudeExec?: ExecFn): Promise<TestApp> {
-  const { db, close } = openDb({ path: ':memory:', ownerName: 'tester' });
+/**
+ * A test app on an in-memory database. Runs use a FakeDriver unless a driver is given:
+ * tests never start the real `claude` binary.
+ */
+export async function makeApp(
+  claudeExec?: ExecFn,
+  driver: AgentDriver = new FakeDriver({ lines: loadFixture('text-only') }),
+  dbPath = ':memory:',
+  extra: { permissionTimeoutMs?: number } = {},
+): Promise<TestApp> {
+  const { db, close } = openDb({ path: dbPath, ownerName: 'tester' });
   const app = await buildApp({
     db,
     token: TOKEN,
     port: PORT,
     defaultWorktreesDir: join(tempDir(), 'worktrees'),
+    driver,
+    ...extra,
     ...(claudeExec ? { claudeExec } : {}),
   });
   return {
     app,
+    db,
     call: (options) =>
       app.inject({
         ...options,

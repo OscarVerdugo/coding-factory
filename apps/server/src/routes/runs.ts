@@ -1,0 +1,221 @@
+import {
+  AnswerPermissionRequest,
+  SendRunMessageRequest,
+  type Run,
+  type RunDetail,
+} from '@factory/shared';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { Db } from '../db';
+import { HttpError, parseInput } from '../http/errors';
+import { writeFileSync } from 'node:fs';
+import {
+  RUN_ALLOWED_TOOLS,
+  RUN_DISALLOWED_TOOLS,
+  SPEC_ALLOWED_TOOLS,
+  SPEC_DISALLOWED_TOOLS,
+} from '../runs/permissions';
+import {
+  RUN_SYSTEM_PROMPT,
+  SPEC_SYSTEM_PROMPT,
+  extractSpec,
+  implementPrompt,
+  specDraftPrompt,
+} from '../runs/prompts';
+import type { RunManager } from '../runs/run-manager';
+import { audit, getOwner, getSettings } from '../services/owner';
+import { sha256 } from '../services/specs';
+import {
+  findUpdate,
+  readSpec,
+  setUpdate,
+  specFile,
+  startSpecFiles,
+  toUpdate,
+} from '../services/updates';
+
+const IdParams = z.object({ id: z.coerce.number().int().positive() });
+const RunParams = IdParams.extend({ runId: z.coerce.number().int().positive() });
+const PermissionParams = z.object({ requestId: z.string().min(1).max(200) });
+
+export interface RunRoutesOptions {
+  db: Db;
+  runs: RunManager;
+  /** Used when the user has not set a worktrees folder in Settings. */
+  defaultWorktreesDir: string;
+}
+
+export async function runRoutes(
+  app: FastifyInstance,
+  { db, runs, defaultWorktreesDir }: RunRoutesOptions,
+): Promise<void> {
+  /** spec_approved → running: an `implement` run in the update's worktree. */
+  app.post('/api/updates/:id/run', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const { update, repo } = findUpdate(db, owner.id, id);
+    if (update.state !== 'spec_approved') {
+      throw new HttpError(
+        'conflict',
+        `${update.key} is ${update.state}. Approve the spec before running.`,
+      );
+    }
+    // The agent must work from the spec the user approved, not from a later edit on disk.
+    const spec = await readSpec(update);
+    if (!spec.approved) {
+      throw new HttpError(
+        'conflict',
+        'The spec changed on disk since it was approved. Review and approve it again.',
+      );
+    }
+    if (runs.isRepoBusy(repo.id)) {
+      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
+    }
+
+    const settings = getSettings(db, owner.id);
+    const run = runs.start({
+      userId: owner.id,
+      updateId: id,
+      repoId: repo.id,
+      kind: 'implement',
+      input: {
+        cwd: update.worktreePath!,
+        prompt: implementPrompt(update.key, update.specPath!, spec.content),
+        permissionMode: 'acceptEdits',
+        appendSystemPrompt: RUN_SYSTEM_PROMPT,
+        // Exact rules the user allowed always for this update, in an earlier run.
+        allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
+        askPermissions: true,
+        disallowedTools: RUN_DISALLOWED_TOOLS,
+        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+      },
+      onEnd: (reason) => {
+        // done → agent_done. Anything else returns to spec_approved so the user can run again.
+        setUpdate(db, id, { state: reason === 'done' ? 'agent_done' : 'spec_approved' });
+      },
+    });
+    setUpdate(db, id, { state: 'running' });
+    audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
+    return reply.code(201).send(run);
+  });
+
+  /**
+   * "Draft with agent": a read-only `spec` run (plan mode). Starts the spec first when the
+   * update is an idea. When the run ends with a spec, it replaces `specs/<KEY>.md`; the
+   * update stays in spec_draft for the user to review and approve.
+   */
+  app.post('/api/updates/:id/spec/draft', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const found = findUpdate(db, owner.id, id);
+    const repo = found.repo;
+    let update = found.update;
+    if (update.state !== 'idea' && update.state !== 'spec_draft') {
+      throw new HttpError(
+        'conflict',
+        `${update.key} is ${update.state}. Only a spec draft can be drafted by the agent.`,
+      );
+    }
+    if (runs.isRepoBusy(repo.id)) {
+      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
+    }
+    if (update.state === 'idea') {
+      update = await startSpecFiles(db, owner.id, update, repo, defaultWorktreesDir);
+    }
+    const current = await readSpec(update);
+    const file = specFile(update);
+    const key = update.key;
+
+    const settings = getSettings(db, owner.id);
+    const run = runs.start({
+      userId: owner.id,
+      updateId: id,
+      repoId: repo.id,
+      kind: 'spec',
+      input: {
+        cwd: update.worktreePath!,
+        prompt: specDraftPrompt(key, update.title, update.notes, update.specPath!, current.content),
+        permissionMode: 'plan',
+        appendSystemPrompt: SPEC_SYSTEM_PROMPT,
+        allowedTools: SPEC_ALLOWED_TOOLS,
+        disallowedTools: SPEC_DISALLOWED_TOOLS,
+        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+      },
+      onEnd: (reason, { lastText }) => {
+        if (reason !== 'done') return null;
+        const spec = extractSpec(lastText);
+        if (spec === null) {
+          return 'The agent finished without a spec in <spec> tags. The draft was not changed.';
+        }
+        // Written before the run is reported as ended, so a client that reloads then sees it.
+        writeFileSync(file, spec, 'utf8');
+        setUpdate(db, id, {});
+        audit(db, owner.id, 'update.spec.draft', `update:${id}`, {
+          hash: sha256(spec),
+          runId: run.id,
+        });
+        return null;
+      },
+    });
+    audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
+    return reply.code(201).send({ run, update: toUpdate(update, repo) });
+  });
+
+  app.get('/api/updates/:id/runs', async (request): Promise<Run[]> => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    findUpdate(db, owner.id, id);
+    return runs.listRuns(id);
+  });
+
+  app.get('/api/updates/:id/runs/:runId', async (request): Promise<RunDetail> => {
+    const owner = getOwner(db);
+    const { id, runId } = parseInput(RunParams, request.params);
+    findUpdate(db, owner.id, id);
+    return runs.getDetail(id, runId);
+  });
+
+  /** Checks the run belongs to the owner's update before acting on it. */
+  function ownedRun(params: unknown): { userId: number; updateId: number; runId: number } {
+    const owner = getOwner(db);
+    const { id, runId } = parseInput(RunParams, params);
+    findUpdate(db, owner.id, id);
+    runs.getDetail(id, runId);
+    return { userId: owner.id, updateId: id, runId };
+  }
+
+  app.post('/api/updates/:id/runs/:runId/message', async (request, reply) => {
+    const { userId, updateId, runId } = ownedRun(request.params);
+    const { text } = parseInput(SendRunMessageRequest, request.body);
+    try {
+      await runs.sendMessage(runId, text);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError('conflict', error instanceof Error ? error.message : String(error));
+    }
+    audit(db, userId, 'run.message', `update:${updateId}`, { runId, length: text.length });
+    return reply.code(204).send();
+  });
+
+  app.post('/api/updates/:id/runs/:runId/interrupt', async (request, reply) => {
+    const { userId, updateId, runId } = ownedRun(request.params);
+    await runs.interrupt(runId);
+    audit(db, userId, 'run.interrupt', `update:${updateId}`, { runId });
+    return reply.code(204).send();
+  });
+
+  app.post('/api/updates/:id/runs/:runId/permissions/:requestId', async (request, reply) => {
+    const { runId } = ownedRun(request.params);
+    const { requestId } = parseInput(PermissionParams, request.params);
+    const body = parseInput(AnswerPermissionRequest, request.body);
+    runs.answerPermission(runId, requestId, body);
+    return reply.code(204).send();
+  });
+
+  app.post('/api/updates/:id/runs/:runId/stop', async (request, reply) => {
+    const { userId, updateId, runId } = ownedRun(request.params);
+    await runs.stop(runId);
+    audit(db, userId, 'run.stop', `update:${updateId}`, { runId });
+    return reply.code(204).send();
+  });
+}

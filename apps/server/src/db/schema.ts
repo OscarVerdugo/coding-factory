@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import type { Risk, UpdateState } from '@factory/shared';
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import type { Risk, RunEvent, RunKind, RunStatus, UpdateState } from '@factory/shared';
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const timestamps = {
   createdAt: integer('created_at', { mode: 'timestamp' })
@@ -108,4 +108,64 @@ export const updates = sqliteTable(
     uniqueIndex('updates_project_key').on(table.projectId, table.key),
     index('updates_project_state').on(table.projectId, table.state),
   ],
+);
+
+/** One agent session working on an update (design-v0.1 §8). */
+export const runs = sqliteTable(
+  'runs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    updateId: integer('update_id')
+      .notNull()
+      .references(() => updates.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<RunKind>().notNull(),
+    status: text('status').$type<RunStatus>().notNull().default('running'),
+    sessionId: text('session_id'),
+    model: text('model'),
+    claudeVersion: text('claude_version'),
+    costUsdEstimate: real('cost_usd_estimate').notNull().default(0),
+    numTurns: integer('num_turns').notNull().default(0),
+    durationMs: integer('duration_ms'),
+    endMessage: text('end_message'),
+    startedAt: integer('started_at', { mode: 'timestamp_ms' }).notNull(),
+    endedAt: integer('ended_at', { mode: 'timestamp_ms' }),
+  },
+  (table) => [index('runs_update').on(table.updateId)],
+);
+
+/**
+ * Normalized events of a run, in order, with the raw CLI event they came from.
+ * Raw events that map to no normalized event are stored with `type` = `raw` and no payload.
+ */
+export const runEvents = sqliteTable(
+  'run_events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    runId: integer('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    type: text('type').notNull(),
+    payload: text('payload', { mode: 'json' }).$type<RunEvent>(),
+    raw: text('raw', { mode: 'json' }).$type<Record<string, unknown>>(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (table) => [uniqueIndex('run_events_run_seq').on(table.runId, table.seq)],
+);
+
+/**
+ * Exact allow rules the user granted with "always for this update" (design-v0.1 §4.3).
+ * Passed to later runs of the update as `--allowedTools`; deny rules still win.
+ */
+export const permissionGrants = sqliteTable(
+  'permission_grants',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    updateId: integer('update_id')
+      .notNull()
+      .references(() => updates.id, { onDelete: 'cascade' }),
+    rule: text('rule').notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (table) => [uniqueIndex('permission_grants_update_rule').on(table.updateId, table.rule)],
 );

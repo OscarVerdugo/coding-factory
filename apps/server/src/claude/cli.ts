@@ -1,3 +1,4 @@
+import { TESTED_CLAUDE_VERSION } from '@factory/engine';
 import type { ClaudeCliStatus } from '@factory/shared';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -16,11 +17,19 @@ export const execClaude: ExecFn = async (file, args) => {
  * Only non-identifying fields are returned: no email, organization or tokens.
  */
 export async function getClaudeCliStatus(exec: ExecFn = execClaude): Promise<ClaudeCliStatus> {
+  const testedVersion = TESTED_CLAUDE_VERSION;
   let version: string;
   try {
     version = (await exec('claude', ['--version'])).trim();
   } catch {
-    return { installed: false, version: null, loggedIn: null, authMethod: null, plan: null };
+    return {
+      installed: false,
+      version: null,
+      loggedIn: null,
+      authMethod: null,
+      plan: null,
+      testedVersion,
+    };
   }
 
   try {
@@ -32,8 +41,21 @@ export async function getClaudeCliStatus(exec: ExecFn = execClaude): Promise<Cla
       loggedIn: typeof auth['loggedIn'] === 'boolean' ? auth['loggedIn'] : null,
       authMethod: typeof auth['authMethod'] === 'string' ? auth['authMethod'] : null,
       plan: typeof auth['subscriptionType'] === 'string' ? auth['subscriptionType'] : null,
+      testedVersion,
     };
   } catch {
-    return { installed: true, version, loggedIn: null, authMethod: null, plan: null };
+    return {
+      installed: true,
+      version,
+      loggedIn: null,
+      authMethod: null,
+      plan: null,
+      testedVersion,
+    };
   }
+}
+
+/** True when `claude --version` output (e.g. `2.1.351 (Claude Code)`) names the tested version. */
+export function isTestedVersion(version: string): boolean {
+  return version.split(/\s+/)[0] === TESTED_CLAUDE_VERSION;
 }

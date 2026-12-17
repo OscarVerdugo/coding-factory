@@ -40,7 +40,7 @@ Done for v0.1 means:
 │  ├── modules: projects, repos, updates, runs, qa, git              │
 │  ├── engine (packages/engine): AgentDriver ← CliDriver | Fake      │
 │  ├── git service: git CLI through execFile                         │
-│  ├── permission bridge: MCP tool used by --permission-prompt-tool  │
+│  ├── permission bridge: --permission-prompt-tool stdio (ADR 0006) │
 │  └── SQLite via Drizzle                                            │
 └──────────────┬─────────────────────────────────────────────────────┘
                │ spawn (args array, cwd = update worktree)
@@ -63,72 +63,88 @@ docs/
 
 ```ts
 export interface AgentDriver {
-  /** Start a new session. Events stream until `run.ended`. */
+  /** Start a new session. Output streams until `run.ended`. */
   start(input: StartRunInput): RunHandle;
   /** Continue an existing session (e.g. "fix review comments"). */
-  resume(sessionId: string, input: ResumeRunInput): RunHandle;
+  resume(sessionId: string, input: StartRunInput): RunHandle;
 }
 
 export interface StartRunInput {
   cwd: string;                 // the update's worktree
-  prompt: string;              // built from the spec and the run kind
-  permissionMode: "default" | "acceptEdits" | "plan";
+  prompt: string;              // first user message, built from the spec and the run kind
+  permissionMode: "acceptEdits" | "plan";
   model?: string;              // undefined = user's Claude Code default
   maxBudgetUsd?: number;
   appendSystemPrompt?: string; // app-level instructions for this run kind
 }
 
 export interface RunHandle {
-  readonly events: AsyncIterable<RunEvent>;
-  sendUserMessage(text: string): Promise<void>; // steer while running
-  interrupt(): Promise<void>;                   // stop the current turn
-  kill(): Promise<void>;                        // stop the process
+  readonly output: AsyncIterable<{ events: RunEvent[]; raw: object | null }>;
+  sendUserMessage(text: string): Promise<void>; // steer; queued by the CLI while a turn runs
+  interrupt(): Promise<void>;                   // stop the current turn; the run stays open
+  stop(): Promise<void>;                        // end the session and the process
 }
 ```
 
-`RunEvent` is a discriminated union defined with Zod in `packages/shared`:
+A run is one `claude` process. Each user message (the first prompt or a steer message) starts a **turn** that ends with a `result` event from the CLI. When a turn ends and no message is queued, the driver closes stdin and the CLI exits. After an interrupt the run stays open, waiting for a message or Stop.
+
+`RunEvent` is a discriminated union defined with Zod in `packages/shared` (`runs.ts`):
 
 | type | Fields | Shown as |
 |---|---|---|
-| `run.started` | sessionId, model, cwd, claudeVersion | Header |
-| `message.delta` | text | Streaming assistant text |
-| `message` | text | Final assistant text block |
-| `tool.call` | id, name, input | Collapsible tool card (Bash command, file edited, search) |
+| `run.started` | sessionId, model, cwd, claudeVersion, permissionMode | Header |
+| `user.message` | text | The prompt or a steer message |
+| `message.delta` | messageId, text | Streaming assistant text |
+| `message` | messageId, text, parentToolUseId | Final assistant text block |
+| `tool.call` | id, name, input, parentToolUseId | Collapsible tool card (Bash command, file edited, search) |
 | `tool.result` | id, ok, summary | Result in the same card |
-| `permission.request` | requestId, tool, input | Approve / deny prompt |
-| `usage` | inputTokens, outputTokens, cacheRead, cacheWrite, costUsdEstimate | Live cost counter |
-| `run.ended` | reason (`done`, `error`, `interrupted`, `budget`), costUsdEstimate, durationMs, numTurns | Summary |
+| `permission.request` | requestId, toolUseId, tool, input, description, reason, rule | Allow once / Always for the update / Deny |
+| `permission.resolved` | requestId, decision, by (`user`, `rule`, `timeout`, `cancelled`), always, message | The answer, in the same card |
+| `permission.denied` | toolUseId, tool, reason | Denied without asking: deny rules, and anything that would prompt in a `spec` run |
+| `usage` | inputTokens, outputTokens, cacheRead, cacheWrite, costUsdEstimate | Live cost counter (per turn) |
+| `turn.ended` | reason, text, errors, costUsdEstimate, durationMs, numTurns | End of a turn |
+| `run.ended` | reason (`done`, `error`, `interrupted`, `budget`, `stopped`), costUsdEstimate, durationMs, numTurns, exitCode, error | Summary |
 
-Raw CLI events are stored too (`run_events.raw`), so the UI can be improved later without losing data.
+Cost: the CLI's `total_cost_usd` is cumulative for the whole session, including turns before `--resume`. The driver takes each turn's cost from `model_usage_since_last_result` and the run's cost is their sum. Under a subscription these are estimates at list prices, not a bill (ADR 0003).
+
+Raw CLI events are stored too (`run_events.raw`), so the UI can be improved later without losing data. Streaming deltas and status pings are not stored raw: the final messages carry the same text.
 
 ### 4.2 CliDriver
 
-Command, built as an argument array (never a shell string):
+Command, built as an argument array (never a shell string). The prompt goes through stdin:
 
 ```
 claude -p
   --output-format stream-json --input-format stream-json --verbose
   --include-partial-messages
-  --permission-mode <mode>
-  --permission-prompts host --permission-prompt-tool mcp__factory__approve
-  --mcp-config <generated json pointing to the app's permission bridge>
+  --permission-mode <acceptEdits|plan>
+  --permission-prompts host --permission-prompt-tool stdio   (implement runs: the user answers, §4.3)
+  --permission-prompts none                       (spec runs: anything that would prompt is denied)
+  --allowedTools <rule> <rule> ...                (one argv element per rule)
+  --disallowedTools <rule> <rule> ...
   [--resume <sessionId>] [--model <id>] [--max-budget-usd <n>]
   [--append-system-prompt <text>]
 ```
 
+Tool rules (`apps/server/src/runs/permissions.ts`, Oscar's call 2026-12-17) let the agent verify and commit its work without the bridge:
+- **Allowed:** `git status|diff|log|show|ls-files|rev-parse|add|commit`, `npm test`, `npm run <script>`, `node --test`.
+- **Always denied** (ADR 0004; deny wins over allow and over the repo's settings): `git push|merge|rebase|reset|branch|checkout|switch|clean|worktree|remote|tag|update-ref|filter-branch`.
+- Anything else that would prompt goes to the user (§4.3). Checked with a real run on 2.1.351 (fixture `permission-rules`): tests ran, the commit landed on the update's branch, `git push` was denied.
+
 - Not `--bare`: bare mode skips the user's login and settings.
-- `--input-format stream-json` keeps the process open, so the user can send messages to a running agent.
-- The process runs with `cwd` = the worktree. Its environment is the server's, minus variables on a denylist.
-- **Contract check.** These flags were checked against `claude --help` of Claude Code 2.1.348 on 2026-12-16. At startup the server runs `claude --version` and warns if the version differs from the tested one. The event mapping is covered by recorded fixtures (M4).
+- `--input-format stream-json` keeps the process open, so the user can send messages to a running agent. Interrupt is a `control_request` with subtype `interrupt` on stdin.
+- The process runs with `cwd` = the worktree. Its environment is the server's, minus `FACTORY_*` and Claude Code's parent-session markers (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`).
+- **Contract check.** These flags were checked against `claude --help` of Claude Code 2.1.351 on 2026-12-17 (`TESTED_CLAUDE_VERSION` in `packages/engine`). At startup the server runs `claude --version` and warns if the version differs from the tested one. The event mapping is tested against stream-json recorded from that version in `packages/engine/fixtures/cli-2.1.351/` (text only, tools with a denied command, budget, interrupt, resume with a steer message, tool rules, spec draft in plan mode, and the permission bridge: allow, deny, interrupt while a request waits). The `FakeDriver` runs the real driver over a fake process that replays them.
 
 ### 4.3 Permission bridge
 
-When the agent needs approval (a command not on the allow list, for example), the CLI calls the MCP tool named in `--permission-prompt-tool`:
+When the agent needs approval (a command not on the allow list, for example), the CLI asks the host over the same stdio stream ([ADR 0006](decisions/0006-permission-bridge-over-stdio.md)):
 
-1. The tool is served by a small stdio MCP script started by the CLI from the generated `--mcp-config`. The script forwards the request to the server over localhost with the access token.
-2. The server emits `permission.request` to the UI and waits.
-3. The user approves or denies, optionally "always for this update". The server answers the MCP call. The decision is logged.
-4. Timeout (default 10 min) means deny, with a message to the agent.
+1. The CLI writes a `control_request` of subtype `can_use_tool` (tool, input, description, reason, suggested rules) and waits. The driver maps it to `permission.request`.
+2. If the update has a grant for the request's exact rule, the server allows it at once (`by: rule`). Otherwise the Run tab shows the request: **Allow once**, **Always for <KEY>** (only when there is an exact rule) and **Deny**. The Run tab gets an amber dot while a request waits.
+3. The answer goes back as a `control_response` on stdin (`allow` with the original input, or `deny` with a message). The driver emits `permission.resolved`; the server writes `run.permission` to `audit_log`.
+4. Nobody answers in 10 minutes: denied, with a message to the agent (`by: timeout`). An interrupt cancels a pending request: the CLI sends `control_cancel_request` and ends the turn with `aborted_tools` (`by: cancelled`).
+5. "Always" stores the exact rule in `permission_grants`: `Bash(<command>)` for Bash, never a prefix; for other tools the CLI's suggestion when it has no wildcard. Later runs of the update get the grants as `--allowedTools`.
 
 Hard limits from ADR 0004 do not depend on this prompt. They live in `.claude/settings.json` deny rules and a `PreToolUse` hook in the repo.
 
@@ -144,10 +160,12 @@ any state ──▶ discarded (branch kept)
 
 | Transition | Trigger | Side effects |
 |---|---|---|
-| idea → spec_draft | User clicks "Start spec" (M3, writes it by hand) or "Draft with agent" (M4: run of kind `spec`, plan mode, read-only) | Branch `factory/<KEY>-<slug>` and worktree created from the base branch; skeleton `specs/<KEY>.md` written in the worktree, seeded with the idea's notes |
+| idea → spec_draft | User clicks "Write it myself" or "Draft with agent" | Branch `factory/<KEY>-<slug>` and worktree created from the base branch; skeleton `specs/<KEY>.md` written in the worktree, seeded with the idea's notes. "Draft with agent" then starts a `spec` run (below) |
+| spec_draft → spec_draft | User clicks "Draft with agent" (confirmation: the new draft replaces the file) | Run of kind `spec` in the worktree: plan mode, `Edit`/`Write`/`NotebookEdit`/`ExitPlanMode` denied, only read-only git allowed. The prompt carries the idea's notes and the current spec. When the run ends `done`, the server writes the text inside the last `<spec></spec>` of the agent's answer to `specs/<KEY>.md`; with no such block the file is kept and the run's end message says why. The update stays in spec_draft for the user to edit and approve. While a run is active, saving, approving and discarding the spec are refused, and the editor is read-only |
 | spec_draft → spec_approved | User clicks Approve | The client sends the hash of the spec it showed; the server refuses if the file on disk differs. Hash saved; saving a different spec later sends the update back to spec_draft |
-| spec_approved → running | User clicks Run | Run of kind `implement` in the update's worktree |
+| spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree |
 | running → agent_done | Run ends with `done` | Stop hook in the repo already required typecheck and tests to pass |
+| running → spec_approved | Run ends any other way (`error`, `budget`, `stopped`, or the server restarted during the run) | The run keeps its events and reason; the user can run again. Discard is refused while a run is active |
 | agent_done → in_review | Automatic | Reviewer subagent verdict shown if the repo has one; diff is ready |
 | in_review → running | User clicks "Request changes" with comments | Resumes the same session with the comments |
 | in_review → qa | User clicks "Approve code" | QA checklist generated (§7) |
@@ -193,7 +211,7 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 | `updates` | id, project_id, repo_id, key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
 | `runs` | id, update_id, kind (`spec`, `implement`, `fix`, `qa_gen`), session_id, model, status, cost_usd_estimate, duration_ms, num_turns, claude_version |
 | `run_events` | id, run_id, seq, type, payload (json), raw (json) |
-| `permission_decisions` | id, run_id, tool, input (json), decision, scope, decided_by |
+| `permission_grants` | id, update_id, rule (exact allow rule from "always for this update"; decisions themselves are run events and `audit_log` entries) |
 | `qa_items` | id, update_id, title, steps (json), expected, source, risk, status, note |
 | `audit_log` | id, user_id, actor (`user` or run id), action, target, details (json) |
 
@@ -225,10 +243,12 @@ GET             /fs/list?path=          (folder picker, limited to allowed roots
 GET             /system/claude          (CLI version and login state, no account details)
 GET/POST        /projects/:id/updates
 GET/PATCH       /updates/:id
-POST            /updates/:id/spec/start | /spec/draft (M4) | /spec/approve
+POST            /updates/:id/spec/start | /spec/draft | /spec/approve
 GET/PUT         /updates/:id/spec
-POST            /updates/:id/run | /updates/:id/runs/:runId/message | /interrupt | /stop
-POST            /permissions/:requestId   { decision, scope }
+POST            /updates/:id/run
+GET             /updates/:id/runs | /updates/:id/runs/:runId   (run + stored events)
+POST            /updates/:id/runs/:runId/message | /interrupt | /stop
+POST            /updates/:id/runs/:runId/permissions/:requestId   { decision: allow|deny, always }
 GET             /updates/:id/diff
 POST            /updates/:id/commit | /push | /merge
 POST            /updates/:id/discard   (removes the worktree, keeps the branch)
@@ -237,7 +257,7 @@ PATCH           /qa-items/:id
 GET             /settings  PATCH /settings
 ```
 
-WebSocket `/ws`: the client subscribes to topics `update:<id>` and `repo:<id>`. The server sends `RunEvent`, update state changes and repo status changes.
+WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` (and `unsubscribe`). The server sends `run.event` (a `RunEvent` with its `seq`; `null` for streaming deltas, which are not stored) and `run.changed` (the run row). The client loads stored events over REST and merges live ones by `seq`. Topic `repo:<id>` for repo status comes later.
 
 ## 11. Security (local, single user)
 
