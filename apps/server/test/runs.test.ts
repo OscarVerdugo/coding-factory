@@ -91,7 +91,7 @@ async function waitForStatus(
 const ended = (status: Run['status']) => status !== 'running' && status !== 'waiting';
 
 describe('runs API', () => {
-  it('runs an approved update in its worktree and moves it to agent_done', async () => {
+  it('runs an approved update in its worktree and moves it to review', async () => {
     const s = await setup(new FakeDriver({ lines: loadFixture('tools') }));
     const update = await approvedUpdate(s);
 
@@ -112,7 +112,7 @@ describe('runs API', () => {
     });
     expect(detail.run.costUsdEstimate).toBeGreaterThan(0);
     expect(detail.run.endedAt).not.toBeNull();
-    expect((await getUpdate(s, update.id)).state).toBe('agent_done');
+    expect((await getUpdate(s, update.id)).state).toBe('in_review');
 
     // Events are stored in order; streaming deltas are not stored.
     const types = detail.events.map((e) => e.event.type);

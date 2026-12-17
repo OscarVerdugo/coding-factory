@@ -9,10 +9,15 @@ export class GitError extends Error {
   constructor(
     message: string,
     readonly stderr: string,
+    /** What git printed before failing; some commands (merge-tree) report there. */
+    readonly stdout = '',
+    readonly exitCode: number | null = null,
   ) {
     super(message);
   }
 }
+
+const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
 
 /**
  * Runs git with an argument array (never a shell string) inside `cwd`.
@@ -28,12 +33,41 @@ export async function runGit(
       timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, ...GIT_ENV },
+    });
+    return stdout;
+  } catch (error) {
+    const { stderr, stdout, code } = error as {
+      stderr?: unknown;
+      stdout?: unknown;
+      code?: unknown;
+    };
+    throw new GitError(
+      `git ${args[0] ?? ''} failed`,
+      typeof stderr === 'string' ? stderr : '',
+      typeof stdout === 'string' ? stdout : '',
+      typeof code === 'number' ? code : null,
+    );
+  }
+}
+
+/** Like `runGit`, for file contents: returns raw bytes. */
+export async function runGitBuffer(cwd: string, args: readonly string[]): Promise<Buffer> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+      timeout: 15_000,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      encoding: 'buffer',
+      env: { ...process.env, ...GIT_ENV },
     });
     return stdout;
   } catch (error) {
     const stderr = (error as { stderr?: unknown }).stderr;
-    throw new GitError(`git ${args[0] ?? ''} failed`, typeof stderr === 'string' ? stderr : '');
+    throw new GitError(
+      `git ${args[0] ?? ''} failed`,
+      Buffer.isBuffer(stderr) ? stderr.toString('utf8') : '',
+    );
   }
 }
 

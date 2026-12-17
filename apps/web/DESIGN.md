@@ -311,7 +311,13 @@ Bottom-right stack, 22rem, at most four (oldest drops). Elevated graphite, stron
 Centered: 40px outlined icon tile, 14px/600 title, muted description at 48ch, actions. A compact variant is one left-aligned quiet line in a panel body.
 
 ### Segmented Control
-Inset track with 2px padding and strong seam; 28px options at 12px/500; the pressed option takes graphite active. Used for the theme choice (Dark / Light / System) and the spec's Edit / Preview switch. The styles live in `src/styles/components.css` (`.segmented`, `.segmented__item`, `aria-pressed`).
+Inset track with 2px padding and strong seam; 28px options at 12px/500; the pressed option takes graphite active. Used for the theme choice (Dark / Light / System), the spec's Edit / Preview switch and the diff's Unified / Split switch. The styles live in `src/styles/components.css` (`.segmented`, `.segmented__item`, `aria-pressed`).
+
+### Diff Viewer
+CodeMirror 6 through `src/app/editor/diff-view.ts` (ADR 0005), read-only, mono at 12px on the panel background. Added lines take ok-soft, removed lines danger-soft, changed text a stronger mix of the same color; unchanged stretches collapse into an inset bar. Syntax colors come from the `--syntax-*` tokens, defined for dark and light: code is content, so these colors are the one place where hue does not carry UI state. They are never used outside the editor. File rows show a mono status letter (A green, M amber, D red, R violet), the path cut from the start, an amber dot for uncommitted changes and +/- counts.
+
+### Confirmations with details
+Push and merge confirmations list exactly what they affect (ADR 0004): the target in the mono box, then a scrolling mono list of commits under a muted label.
 
 ### Navigation
 Sidebar on graphite panel with a right seam: brand row (blue mark, name, collapse toggle) at bar height; a Projects link; a mono "PROJECTS" section label; one row per project with its key; New project; Settings pinned low; a footer with a green connection dot and user. Nav items are 32px, 13px muted text, 6px radius; hover takes graphite hover; active takes graphite active, text color, 500 weight and a blue icon or key.

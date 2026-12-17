@@ -41,6 +41,16 @@
   --violet-soft: rgb(198 156 244 / 13%);
   --danger-soft: rgb(248 81 73 / 13%);
 
+  /* Syntax colors for code in the diff viewer. Code is content, not UI state: these
+     are muted and only used inside the editor (DESIGN.md, Code). */
+  --syntax-keyword: #ff9b8e;
+  --syntax-string: #a5d6ff;
+  --syntax-number: #79c0ff;
+  --syntax-comment: #8b949e;
+  --syntax-name: #d2a8ff;
+  --syntax-type: #ffb77c;
+  --syntax-heading: #79c0ff;
+
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-text);
   --shadow-overlay: 0 16px 48px rgb(1 4 9 / 55%), 0 2px 8px rgb(1 4 9 / 40%);
   --backdrop: rgb(1 4 9 / 62%);
@@ -115,6 +125,14 @@
   --warn-soft: rgb(154 103 0 / 11%);
   --violet-soft: rgb(130 80 223 / 10%);
   --danger-soft: rgb(207 34 46 / 9%);
+
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-number: #0550ae;
+  --syntax-comment: #6e7781;
+  --syntax-name: #8250df;
+  --syntax-type: #953800;
+  --syntax-heading: #0550ae;
 
   --focus-ring: 0 0 0 2px var(--bg-panel), 0 0 0 4px var(--accent);
   --shadow-overlay: 0 16px 48px rgb(31 35 40 / 18%), 0 2px 8px rgb(31 35 40 / 10%);

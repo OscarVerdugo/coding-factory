@@ -67,3 +67,33 @@ export function extractSpec(text: string | null): string | null {
   const spec = text.slice(start + '<spec>'.length, end).trim();
   return spec === '' ? null : `${spec}\n`;
 }
+
+/**
+ * First message of a `fix` run: the user's review. With `spec` set, the run starts a new
+ * session (the earlier one is gone), so the message carries the approved spec too.
+ */
+export function fixPrompt(
+  key: string,
+  comment: string,
+  spec?: { path: string; content: string },
+): string {
+  return [
+    `The user reviewed your changes for update ${key} and requests changes:`,
+    '',
+    '<review>',
+    comment.trim(),
+    '</review>',
+    '',
+    'Address every point. Keep the changes small and inside the spec. Make sure typecheck and tests pass, then commit on the current branch with a message that says what the review changed. End with a short summary of what you changed and anything you did not do, and why.',
+    ...(spec
+      ? [
+          '',
+          `The approved spec is in \`${spec.path}\`:`,
+          '',
+          '<spec>',
+          spec.content.trimEnd(),
+          '</spec>',
+        ]
+      : []),
+  ].join('\n');
+}

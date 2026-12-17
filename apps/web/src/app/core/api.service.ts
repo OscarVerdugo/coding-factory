@@ -2,6 +2,12 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
   AnswerPermissionRequest,
+  CommitRequest,
+  DiffFileContent,
+  GitSummary,
+  PushRequest,
+  RequestChangesRequest,
+  UpdateDiff,
   AddRepoRequest,
   ApiError,
   ClaudeCliStatus,
@@ -137,6 +143,50 @@ export class ApiService {
     return firstValueFrom(
       this.http.post<void>(`/api/updates/${updateId}/runs/${runId}/interrupt`, {}),
     );
+  }
+
+  getDiff(updateId: number): Promise<UpdateDiff> {
+    return firstValueFrom(this.http.get<UpdateDiff>(`/api/updates/${updateId}/diff`));
+  }
+
+  getDiffFile(updateId: number, path: string): Promise<DiffFileContent> {
+    return firstValueFrom(
+      this.http.get<DiffFileContent>(`/api/updates/${updateId}/diff/file`, { params: { path } }),
+    );
+  }
+
+  getGitSummary(updateId: number): Promise<GitSummary> {
+    return firstValueFrom(this.http.get<GitSummary>(`/api/updates/${updateId}/git`));
+  }
+
+  commit(updateId: number, message: string): Promise<Update> {
+    return firstValueFrom(
+      this.http.post<Update>(`/api/updates/${updateId}/commit`, {
+        message,
+      } satisfies CommitRequest),
+    );
+  }
+
+  approveCode(updateId: number): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/updates/${updateId}/review/approve`, {}));
+  }
+
+  requestChanges(updateId: number, comment: string): Promise<Run> {
+    return firstValueFrom(
+      this.http.post<Run>(`/api/updates/${updateId}/review/request-changes`, {
+        comment,
+      } satisfies RequestChangesRequest),
+    );
+  }
+
+  push(updateId: number, target: PushRequest['target']): Promise<GitSummary> {
+    return firstValueFrom(
+      this.http.post<GitSummary>(`/api/updates/${updateId}/push`, { target } satisfies PushRequest),
+    );
+  }
+
+  merge(updateId: number): Promise<Update> {
+    return firstValueFrom(this.http.post<Update>(`/api/updates/${updateId}/merge`, {}));
   }
 
   answerPermission(

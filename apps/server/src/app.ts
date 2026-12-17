@@ -10,6 +10,7 @@ import { updates } from './db/schema';
 import { HttpError } from './http/errors';
 import { registerSecurity } from './http/security';
 import { projectRoutes } from './routes/projects';
+import { gitRoutes } from './routes/git';
 import { runRoutes } from './routes/runs';
 import { settingsRoutes } from './routes/settings';
 import { systemRoutes } from './routes/system';
@@ -68,10 +69,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   );
   // Runs cannot outlive the process that started them: close the ones left open.
   for (const run of runs.recover()) {
-    if (run.kind === 'implement') {
+    // implement → spec_approved, fix → in_review: the state the run started from.
+    const state =
+      run.kind === 'implement' ? 'spec_approved' : run.kind === 'fix' ? 'in_review' : null;
+    if (state !== null) {
       options.db
         .update(updates)
-        .set({ state: 'spec_approved', updatedAt: new Date() })
+        .set({ state, updatedAt: new Date() })
         .where(eq(updates.id, run.updateId))
         .run();
     }
@@ -93,6 +97,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     runs,
     defaultWorktreesDir: options.defaultWorktreesDir,
   });
+  await app.register(gitRoutes, { db: options.db, runs });
   await app.register(settingsRoutes, {
     db: options.db,
     ...(options.claudeExec ? { claudeExec: options.claudeExec } : {}),

@@ -164,14 +164,15 @@ any state ──▶ discarded (branch kept)
 | spec_draft → spec_draft | User clicks "Draft with agent" (confirmation: the new draft replaces the file) | Run of kind `spec` in the worktree: plan mode, `Edit`/`Write`/`NotebookEdit`/`ExitPlanMode` denied, only read-only git allowed. The prompt carries the idea's notes and the current spec. When the run ends `done`, the server writes the text inside the last `<spec></spec>` of the agent's answer to `specs/<KEY>.md`; with no such block the file is kept and the run's end message says why. The update stays in spec_draft for the user to edit and approve. While a run is active, saving, approving and discarding the spec are refused, and the editor is read-only |
 | spec_draft → spec_approved | User clicks Approve | The client sends the hash of the spec it showed; the server refuses if the file on disk differs. Hash saved; saving a different spec later sends the update back to spec_draft |
 | spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree |
-| running → agent_done | Run ends with `done` | Stop hook in the repo already required typecheck and tests to pass |
+| running → in_review | An `implement` run ends with `done` | `agent_done` is passed through at once: the diff is ready in the Diff tab. (The Stop hook that requires typecheck and tests comes with the repo seeds, M8.) |
 | running → spec_approved | Run ends any other way (`error`, `budget`, `stopped`, or the server restarted during the run) | The run keeps its events and reason; the user can run again. Discard is refused while a run is active |
-| agent_done → in_review | Automatic | Reviewer subagent verdict shown if the repo has one; diff is ready |
-| in_review → running | User clicks "Request changes" with comments | Resumes the same session with the comments |
-| in_review → qa | User clicks "Approve code" | QA checklist generated (§7) |
+| in_review → running | User clicks "Request changes" with a comment | Run of kind `fix` that resumes the agent's last session with the comment (a new session with the spec if there is none). When it ends, however it ends, the update is back in in_review |
+| in_review → in_review | User commits from the Diff tab | Commits everything in the worktree with the user's git identity. A commit in ready_to_merge also sends the update back to in_review |
+| in_review → ready_to_merge | User clicks "Approve code" (M6) | Refused while the worktree has uncommitted changes. From M7, approval goes to qa instead and the QA checklist gates the merge |
+| in_review → qa | User clicks "Approve code" (M7) | QA checklist generated (§7) |
 | qa → running | User marks an item failed with a note | Resume with the failure as input |
 | qa → ready_to_merge | All QA items passed | QA bound to the current diff hash |
-| ready_to_merge → merged | User clicks Merge, confirms | Local merge into base (`--no-ff`); optional push of base; worktree removed |
+| ready_to_merge → merged | User clicks Merge, confirms | Merge commit into the base branch, in its clean checkout or without a working tree ([ADR 0007](decisions/0007-merge-into-the-base-branch.md)); conflicts change nothing. Worktree removed, branch kept. Pushing the base branch is a separate button |
 
 Commits: the agent commits on its branch during the run, following the repo's `CLAUDE.md`. The user can also commit from the UI (stage files, edit the message the agent proposed).
 
@@ -185,7 +186,9 @@ All through the `git` CLI with `execFile`, inside allowed roots.
 | create branch + worktree | App | On Run; worktrees under `<appData>/worktrees/<repoId>/<KEY>` |
 | commit | Agent or user | User commits show a diff summary first |
 | push branch | User | Confirmation shows remote, branch, commits |
-| merge into base | User | Disabled until `ready_to_merge`; refuses if base moved and the merge conflicts (shows the conflict, does not auto-resolve) |
+| diff | App | Merge base with the base branch to the worktree, committed or not, untracked files included; per file, both sides for the merge view (binary files and files over 1 MB are not sent). Only paths of the diff can be read |
+| push branch / push base | User | `git push --set-upstream <remote> refs/heads/<b>:refs/heads/<b>`, never forced. The remote is `origin`, else the first one. The base branch only after the merge |
+| merge into base | User | Disabled until `ready_to_merge`; ADR 0007. Conflicts: nothing changes, the files are listed |
 | discard update | User | Removes worktree, keeps branch |
 
 Never: force push, branch deletion of unmerged work, `reset --hard` on user branches.
@@ -224,7 +227,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
    - **Run:** live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
-   - **Diff:** files changed, split or unified diff (CodeMirror 6, ADR 0005), commit box.
+   - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code) and the Git panel (Push branch, Merge into base; Push base after the merge).
    - **QA:** checklist with pass/fail and notes.
    - **Git:** branch actions (push, merge, discard), each behind a confirmation.
 4. **Settings:** allowed roots, worktrees folder, default model, detected `claude` version and login status (`claude auth status`, read-only).
@@ -246,11 +249,14 @@ GET/PATCH       /updates/:id
 POST            /updates/:id/spec/start | /spec/draft | /spec/approve
 GET/PUT         /updates/:id/spec
 POST            /updates/:id/run
+GET             /updates/:id/diff | /diff/file?path=   (files from the merge base; both sides of one file)
+GET             /updates/:id/git   (remote, unpushed commits, where the base is checked out: for the confirmations)
+POST            /updates/:id/review/approve | /review/request-changes { comment }
 GET             /updates/:id/runs | /updates/:id/runs/:runId   (run + stored events)
 POST            /updates/:id/runs/:runId/message | /interrupt | /stop
 POST            /updates/:id/runs/:runId/permissions/:requestId   { decision: allow|deny, always }
 GET             /updates/:id/diff
-POST            /updates/:id/commit | /push | /merge
+POST            /updates/:id/commit { message } | /push { target: branch|base } | /merge
 POST            /updates/:id/discard   (removes the worktree, keeps the branch)
 POST            /updates/:id/qa/generate
 PATCH           /qa-items/:id

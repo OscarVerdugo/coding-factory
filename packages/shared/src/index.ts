@@ -1,4 +1,5 @@
 export * from './api';
+export * from './git';
 export * from './projects';
 export * from './runs';
 export * from './system';
