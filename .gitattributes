@@ -1,0 +1,2 @@
+# Prettier and the repo use LF. Without this, core.autocrlf=true on Windows checks files out with CRLF.
+* text=auto eol=lf

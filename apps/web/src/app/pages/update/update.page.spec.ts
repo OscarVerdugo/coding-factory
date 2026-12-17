@@ -2,8 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { Spec, Update } from '@factory/shared';
+import type { Run, Spec, Update } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
+import { LIVE_SOCKET_FACTORY } from '../../core/live.service';
 import { UpdatePage } from './update.page';
 
 const BASE: Update = {
@@ -44,7 +45,22 @@ describe('UpdatePage', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       imports: [UpdatePage],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        {
+          provide: LIVE_SOCKET_FACTORY,
+          useValue: () => ({
+            readyState: 0,
+            onopen: null,
+            onclose: null,
+            onmessage: null,
+            send: () => undefined,
+            close: () => undefined,
+          }),
+        },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -54,14 +70,15 @@ describe('UpdatePage', () => {
     fixture.componentRef.setInput('id', 5);
     fixture.detectChanges();
     (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
 
     const el = fixture.nativeElement as HTMLElement;
     const button = await vi.waitFor(() => {
       fixture.detectChanges();
       const found = [...el.querySelectorAll('button')].find((b) =>
-        b.textContent?.includes('Start spec'),
+        b.textContent?.includes('Write it myself'),
       );
-      if (!found) throw new Error('no Start spec button');
+      if (!found) throw new Error('no Write it myself button');
       return found;
     });
     expect(text(el)).toContain('Callers book a slot.');
@@ -85,6 +102,7 @@ describe('UpdatePage', () => {
     fixture.componentRef.setInput('id', 5);
     fixture.detectChanges();
     (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
     (await nextRequest(http, '/api/updates/5/spec')).flush(SPEC);
 
     const el = fixture.nativeElement as HTMLElement;
@@ -131,6 +149,88 @@ describe('UpdatePage', () => {
       fixture.detectChanges();
       expect(text(el)).toContain('Spec approved');
       expect(approveButton()).toBeUndefined();
+    });
+    fixture.destroy();
+  });
+
+  it('drafts the spec of an idea with the agent and follows the run', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const draft = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = [...el.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Draft with agent'),
+      );
+      if (!found) throw new Error('no Draft with agent button');
+      return found;
+    });
+    draft.click();
+    const req = await nextRequest(http, '/api/updates/5/spec/draft');
+    expect(req.request.method).toBe('POST');
+    const run: Run = {
+      id: 1,
+      updateId: 5,
+      kind: 'spec',
+      status: 'running',
+      sessionId: null,
+      model: null,
+      claudeVersion: null,
+      costUsdEstimate: 0,
+      numTurns: 0,
+      durationMs: null,
+      endMessage: null,
+      startedAt: '2026-12-17T00:00:00.000Z',
+      endedAt: null,
+    };
+    req.flush({ run, update: DRAFT });
+    (await nextRequest(http, '/api/updates/5/spec')).flush(SPEC);
+
+    // The Run tab opens; the spec stays read-only while the agent drafts it.
+    (await nextRequest(http, '/api/updates/5/runs')).flush([run]);
+    (await nextRequest(http, '/api/updates/5/runs/1')).flush({ run, events: [] });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(el.querySelector('#tab-run')?.getAttribute('aria-selected')).toBe('true');
+    });
+    el.querySelector<HTMLButtonElement>('#tab-spec')!.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(text(el)).toContain('The agent is drafting this spec');
+      expect(el.querySelector<HTMLTextAreaElement>('#spec-editor')?.readOnly).toBe(true);
+    });
+    fixture.destroy();
+  });
+
+  it('previews the spec as markdown', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+    (await nextRequest(http, '/api/updates/5/spec')).flush({
+      ...SPEC,
+      content: '# VBA-2: Book by phone\n\n## Goal\nCallers book a slot.\n',
+    });
+
+    const el = fixture.nativeElement as HTMLElement;
+    const preview = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = [...el.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === 'Preview',
+      );
+      if (!found) throw new Error('no Preview toggle');
+      return found;
+    });
+    preview.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(el.querySelector('.md h2')?.textContent).toBe('Goal');
+      expect(el.querySelector('#spec-editor')).toBeNull();
     });
     fixture.destroy();
   });

@@ -1,3 +1,4 @@
+import { TESTED_CLAUDE_VERSION } from '@factory/engine';
 import type {
   ClaudeCliStatus,
   FsListResponse,
@@ -218,6 +219,7 @@ describe('claude CLI status', () => {
       loggedIn: true,
       authMethod: 'claude.ai',
       plan: 'pro',
+      testedVersion: TESTED_CLAUDE_VERSION,
     });
     expect(JSON.stringify(body)).not.toContain('example.com');
   });
@@ -235,6 +237,7 @@ describe('claude CLI status', () => {
       loggedIn: null,
       authMethod: null,
       plan: null,
+      testedVersion: TESTED_CLAUDE_VERSION,
     });
   });
 });

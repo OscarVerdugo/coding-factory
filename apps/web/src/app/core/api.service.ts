@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
+  AnswerPermissionRequest,
   AddRepoRequest,
   ApiError,
   ClaudeCliStatus,
@@ -14,6 +15,9 @@ import type {
   ProjectDetail,
   Repo,
   RepoStatus,
+  Run,
+  RunDetail,
+  SpecDraftResponse,
   Settings,
   UpdateSettingsRequest,
 } from '@factory/shared';
@@ -103,6 +107,54 @@ export class ApiService {
 
   discardUpdate(id: number): Promise<Update> {
     return firstValueFrom(this.http.post<Update>(`/api/updates/${id}/discard`, {}));
+  }
+
+  draftSpec(updateId: number): Promise<SpecDraftResponse> {
+    return firstValueFrom(
+      this.http.post<SpecDraftResponse>(`/api/updates/${updateId}/spec/draft`, {}),
+    );
+  }
+
+  startRun(updateId: number): Promise<Run> {
+    return firstValueFrom(this.http.post<Run>(`/api/updates/${updateId}/run`, {}));
+  }
+
+  listRuns(updateId: number): Promise<Run[]> {
+    return firstValueFrom(this.http.get<Run[]>(`/api/updates/${updateId}/runs`));
+  }
+
+  getRun(updateId: number, runId: number): Promise<RunDetail> {
+    return firstValueFrom(this.http.get<RunDetail>(`/api/updates/${updateId}/runs/${runId}`));
+  }
+
+  sendRunMessage(updateId: number, runId: number, text: string): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/updates/${updateId}/runs/${runId}/message`, { text }),
+    );
+  }
+
+  interruptRun(updateId: number, runId: number): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/updates/${updateId}/runs/${runId}/interrupt`, {}),
+    );
+  }
+
+  answerPermission(
+    updateId: number,
+    runId: number,
+    requestId: string,
+    body: AnswerPermissionRequest,
+  ): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(
+        `/api/updates/${updateId}/runs/${runId}/permissions/${encodeURIComponent(requestId)}`,
+        body,
+      ),
+    );
+  }
+
+  stopRun(updateId: number, runId: number): Promise<void> {
+    return firstValueFrom(this.http.post<void>(`/api/updates/${updateId}/runs/${runId}/stop`, {}));
   }
 }
 

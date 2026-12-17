@@ -311,7 +311,7 @@ Bottom-right stack, 22rem, at most four (oldest drops). Elevated graphite, stron
 Centered: 40px outlined icon tile, 14px/600 title, muted description at 48ch, actions. A compact variant is one left-aligned quiet line in a panel body.
 
 ### Segmented Control
-Inset track with 2px padding and strong seam; 28px options at 12px/500; the pressed option takes graphite active. Used for the theme choice (Dark / Light / System).
+Inset track with 2px padding and strong seam; 28px options at 12px/500; the pressed option takes graphite active. Used for the theme choice (Dark / Light / System) and the spec's Edit / Preview switch. The styles live in `src/styles/components.css` (`.segmented`, `.segmented__item`, `aria-pressed`).
 
 ### Navigation
 Sidebar on graphite panel with a right seam: brand row (blue mark, name, collapse toggle) at bar height; a Projects link; a mono "PROJECTS" section label; one row per project with its key; New project; Settings pinned low; a footer with a green connection dot and user. Nav items are 32px, 13px muted text, 6px radius; hover takes graphite hover; active takes graphite active, text color, 500 weight and a blue icon or key.

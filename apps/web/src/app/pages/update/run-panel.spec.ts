@@ -1,0 +1,276 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import type { Run, RunDetail, Update, WsTopicMessage } from '@factory/shared';
+import { LiveService } from '../../core/live.service';
+import { nextRequest } from '../../../testing/http';
+import { ConfirmService } from '../../ui/confirm';
+import { RunPanel } from './run-panel';
+
+const UPDATE: Update = {
+  id: 5,
+  projectId: 3,
+  repoId: 11,
+  repoName: 'shop',
+  key: 'BAK-2',
+  title: 'Show opening hours',
+  notes: '',
+  state: 'spec_approved',
+  risk: null,
+  branch: 'factory/BAK-2-show-opening-hours',
+  baseBranch: 'main',
+  worktreePath: 'C:\\data\\worktrees\\11\\BAK-2',
+  specPath: 'specs/BAK-2.md',
+  createdAt: '2026-12-17T00:00:00.000Z',
+  updatedAt: '2026-12-17T00:00:00.000Z',
+};
+
+const RUN: Run = {
+  id: 9,
+  updateId: 5,
+  kind: 'implement',
+  status: 'running',
+  sessionId: 's1',
+  model: 'claude-haiku-5-5',
+  claudeVersion: '2.1.351',
+  costUsdEstimate: 0,
+  numTurns: 0,
+  durationMs: null,
+  endMessage: null,
+  startedAt: '2026-12-17T00:00:00.000Z',
+  endedAt: null,
+};
+
+const at = '2026-12-17T00:00:01.000Z';
+
+class FakeLive {
+  listener: ((m: WsTopicMessage) => void) | null = null;
+  topic: string | null = null;
+  subscribe(topic: string, listener: { onMessage: (m: WsTopicMessage) => void }): () => void {
+    this.topic = topic;
+    this.listener = listener.onMessage;
+    return () => (this.listener = null);
+  }
+  emit(message: WsTopicMessage): void {
+    this.listener?.(message);
+  }
+}
+
+function text(el: HTMLElement): string {
+  return el.textContent?.replace(/\s+/g, ' ') ?? '';
+}
+
+function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+}
+
+describe('RunPanel', () => {
+  let http: HttpTestingController;
+  let live: FakeLive;
+  let confirm: ReturnType<typeof vi.fn>;
+  let fixture: ComponentFixture<RunPanel>;
+  let el: HTMLElement;
+
+  beforeEach(() => {
+    live = new FakeLive();
+    confirm = vi.fn().mockResolvedValue(true);
+    TestBed.configureTestingModule({
+      imports: [RunPanel],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: LiveService, useValue: live },
+        { provide: ConfirmService, useValue: { confirm } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(RunPanel);
+    el = fixture.nativeElement as HTMLElement;
+  });
+
+  afterEach(() => fixture.destroy());
+
+  async function until(check: () => void): Promise<void> {
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      check();
+    });
+  }
+
+  it('starts a run on an approved update and follows its topic', async () => {
+    const changed = vi.fn();
+    fixture.componentRef.setInput('update', UPDATE);
+    fixture.componentRef.instance.stateChanged.subscribe(changed);
+    fixture.detectChanges();
+    expect(live.topic).toBe('update:5');
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    await until(() => expect(button(el, 'Run agent')).toBeDefined());
+    button(el, 'Run agent')!.click();
+    const start = await nextRequest(http, '/api/updates/5/run');
+    expect(start.request.method).toBe('POST');
+    start.flush(RUN);
+    const detail: RunDetail = {
+      run: RUN,
+      events: [{ seq: 1, at, event: { type: 'user.message', text: 'Implement BAK-2' } }],
+    };
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush(detail);
+
+    await until(() => {
+      expect(text(el)).toContain('Prompt sent to the agent');
+      expect(text(el)).toContain('Running');
+      expect(button(el, 'Stop')).toBeDefined();
+    });
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('renders live output: streaming text, tool cards, denials and the end', async () => {
+    const changed = vi.fn();
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
+    fixture.componentRef.instance.stateChanged.subscribe(changed);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([RUN]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({ run: RUN, events: [] });
+    await until(() => expect(text(el)).toContain('Running'));
+
+    const event = (
+      seq: number | null,
+      e: Extract<WsTopicMessage, { type: 'run.event' }>['event'],
+    ) => live.emit({ type: 'run.event', topic: 'update:5', runId: 9, seq, event: e, at });
+    event(null, { type: 'message.delta', messageId: 'm1', text: 'Reading the ' });
+    event(null, { type: 'message.delta', messageId: 'm1', text: 'spec' });
+    await until(() => expect(text(el)).toContain('Reading the spec'));
+
+    event(1, {
+      type: 'message',
+      messageId: 'm1',
+      text: 'Reading the spec.',
+      parentToolUseId: null,
+    });
+    event(2, {
+      type: 'tool.call',
+      id: 't1',
+      name: 'Bash',
+      input: { command: 'npm test' },
+      parentToolUseId: null,
+    });
+    event(3, {
+      type: 'permission.denied',
+      toolUseId: 't1',
+      tool: 'Bash',
+      reason: 'no approval surface',
+    });
+    await until(() => {
+      expect(text(el)).toContain('Reading the spec.');
+      expect(text(el)).not.toContain('Reading the specspec');
+      expect(text(el)).toContain('npm test');
+      expect(text(el)).toContain('Denied');
+    });
+
+    live.emit({
+      type: 'run.changed',
+      topic: 'update:5',
+      run: {
+        ...RUN,
+        status: 'stopped',
+        costUsdEstimate: 0.0123,
+        numTurns: 2,
+        endMessage: 'You stopped the run before the agent finished.',
+      },
+    });
+    await until(() => {
+      expect(text(el)).toContain('Stopped');
+      expect(text(el)).toContain('$0.01 est.');
+      expect(text(el)).toContain('You stopped the run before the agent finished.');
+      expect(button(el, 'Stop')).toBeUndefined();
+    });
+    // The page refreshes itself when a run ends; the panel only reports starts.
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('sends steer messages and stops after confirmation', async () => {
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([RUN]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({ run: RUN, events: [] });
+
+    const input = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = el.querySelector<HTMLTextAreaElement>('#run-message');
+      if (!found) throw new Error('no composer');
+      return found;
+    });
+    input.value = 'Use the existing helper.';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    button(el, 'Send')!.click();
+    const message = await nextRequest(http, '/api/updates/5/runs/9/message');
+    expect(message.request.body).toEqual({ text: 'Use the existing helper.' });
+    message.flush(null);
+    await until(() => expect(input.value).toBe(''));
+
+    button(el, 'Stop')!.click();
+    const stop = await nextRequest(http, '/api/updates/5/runs/9/stop');
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ tone: 'danger', target: UPDATE.worktreePath }),
+    );
+    stop.flush(null);
+  });
+
+  it('asks for permission and sends the answer; "always" names the update', async () => {
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([RUN]);
+    const detail: RunDetail = {
+      run: RUN,
+      events: [
+        {
+          seq: 1,
+          at,
+          event: {
+            type: 'permission.request',
+            requestId: 'req-1',
+            toolUseId: 'toolu_1',
+            tool: 'Bash',
+            input: { command: 'node -e "console.log(40+2)"' },
+            description: 'Print 40+2 using Node',
+            reason: 'This command requires approval',
+            rule: 'Bash(node -e "console.log(40+2)")',
+          },
+        },
+      ],
+    };
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush(detail);
+
+    await until(() => {
+      expect(text(el)).toContain('The agent asks to use Bash');
+      expect(text(el)).toContain('Needs your answer');
+      expect(button(el, 'Always for BAK-2')).toBeDefined();
+    });
+    button(el, 'Always for BAK-2')!.click();
+    const answer = await nextRequest(http, '/api/updates/5/runs/9/permissions/req-1');
+    expect(answer.request.body).toEqual({ decision: 'allow', always: true });
+    answer.flush(null);
+
+    live.emit({
+      type: 'run.event',
+      topic: 'update:5',
+      runId: 9,
+      seq: 2,
+      at,
+      event: {
+        type: 'permission.resolved',
+        requestId: 'req-1',
+        decision: 'allow',
+        by: 'user',
+        always: true,
+        message: null,
+      },
+    });
+    await until(() => {
+      expect(text(el)).toContain('Allowed always');
+      expect(text(el)).not.toContain('Needs your answer');
+      expect(button(el, 'Allow once')).toBeUndefined();
+    });
+  });
+});

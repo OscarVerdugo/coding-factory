@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16), M3 done (updates board, spec editor, approval by hash, worktree + branch per update), merged to `master` 2026-12-16 (PR #4). Next: M4 (engine: driver interface, CliDriver, FakeDriver, live Run tab). Carried into M4: "Draft with agent" (run of kind `spec`), markdown preview for the spec (needs a new dependency such as `marked` + a sanitizer: propose first), the agent commits `specs/<KEY>.md` on its branch. Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16), M3 done (updates board, spec editor, approval by hash, worktree + branch per update), merged to `master` 2026-12-16 (PR #4). M4 in progress on `feat/m4-engine` (2026-12-17): engine package, runs in the server (REST + WebSocket) and the live Run tab done; a real Haiku run reached `agent_done`. "Draft with agent" (read-only `spec` run in plan mode; the server writes the `<spec>` block of the answer to `specs/<KEY>.md`) and the markdown preview (`marked` + `dompurify`, in `apps/web/src/app/shared/markdown.ts`) done 2026-12-17; the implement run commits `specs/<KEY>.md` with its work. M4 is ready for review. M5 (permission bridge over stdio, ADR 0006) done on the same branch 2026-12-17: checked with a real run through the server. Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 
@@ -25,16 +25,18 @@
 - Run git and other child processes from the server with `execFile` and argument arrays; check every user path with `resolveInsideRoots` (`apps/server/src/fs/paths.ts`) before touching it, including repos already registered.
 - A server started from a WSL shell inherits the PATH Windows had when WSL started; it may not find `claude` even when Oscar's own terminals do.
 - npm scripts must work in cmd, PowerShell and bash: no inline env vars, no `rm`/`cp`; use command-line flags or Node scripts.
-- The `claude` CLI is installed on Windows at `C:\Users\oscar\.local\bin\claude.exe` (2.1.348, native installer, auto-updates) and signed in with a claude.ai Pro account (checked 2026-12-16 with `claude auth status`, which prints JSON: useful for the Settings screen).
+- The `claude` CLI is installed on Windows at `C:\Users\oscar\.local\bin\claude.exe` (2.1.351 on 2026-12-17, native installer, auto-updates) and signed in with a claude.ai Pro account (checked 2026-12-16 with `claude auth status`, which prints JSON: useful for the Settings screen).
 
 ## Commands
 - `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`: all must pass before a change is done.
 - `npm run dev:server` + `npm run dev:web` for development. `npm run db:generate -w @factory/server` after changing `apps/server/src/db/schema.ts`; commit the generated migration.
 - `apps/web/tsconfig.json` maps `@factory/shared` to its source with `paths`. Without it, `ng serve` serves the package as raw TypeScript and runtime imports break in the browser (`Unexpected token 'export'`), while tests and `ng build` still pass. Check new workspace packages in `ng serve` too.
+- The initial bundle budget is 600 kB (warning), raised on 2026-12-17: `@lucide/angular` ships as one module, so every icon used anywhere in the app lands in `main` (the sidebar imports the package). About 110 kB over the wire, served locally. Each new icon adds to `main`.
 - TypeScript is pinned to 6.0.x because Angular 22 requires `>=6.0 <6.1`. Do not upgrade it alone.
 
 ## Conventions
 - TypeScript strict everywhere. Shared types and Zod schemas live in `packages/shared`.
+- Engine fixtures: `packages/engine/fixtures/cli-<version>/` hold real stream-json, sanitized (no personal paths, plugins or hooks). Re-record them when the tested `claude` version changes, and bump `TESTED_CLAUDE_VERSION`.
 - Tests: Vitest for server and packages; Angular's test runner for the web app. Tests must run without network and without a Claude login (fake driver).
 - Definition of done for any change: acceptance criteria met, each covered by a test; typecheck and tests pass; docs updated when behavior changes; no unrelated edits.
 

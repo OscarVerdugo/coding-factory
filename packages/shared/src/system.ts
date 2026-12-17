@@ -28,5 +28,7 @@ export const ClaudeCliStatus = z.object({
   loggedIn: z.boolean().nullable(),
   authMethod: z.string().nullable(),
   plan: z.string().nullable(),
+  /** The version the engine was tested against; a different installed version may still work. */
+  testedVersion: z.string(),
 });
 export type ClaudeCliStatus = z.infer<typeof ClaudeCliStatus>;

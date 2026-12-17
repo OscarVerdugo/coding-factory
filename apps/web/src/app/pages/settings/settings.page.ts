@@ -142,7 +142,15 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
                 <dd>{{ c.authMethod ?? '–' }}</dd>
                 <dt>Plan</dt>
                 <dd>{{ c.plan ?? '–' }}</dd>
+                <dt>Tested with</dt>
+                <dd>{{ c.testedVersion }}</dd>
               </dl>
+              @if (c.version && c.testedVersion && c.version.split(' ')[0] !== c.testedVersion) {
+                <p class="callout callout--warn cli-version" role="status">
+                  The engine was tested with claude {{ c.testedVersion }}. Runs may misbehave if
+                  this version changed its output format.
+                </p>
+              }
             }
           } @else {
             <div class="cli-loading" aria-hidden="true">
@@ -187,6 +195,9 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
     </div>
   `,
   styles: `
+    .cli-version {
+      margin-top: var(--space-3);
+    }
     .settings {
       max-width: 52rem;
     }
@@ -242,34 +253,6 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
       justify-content: space-between;
       font-size: var(--text-sm);
     }
-    .segmented {
-      display: inline-flex;
-      padding: 2px;
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-      background: var(--bg-inset);
-    }
-    .segmented__item {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-2);
-      height: 1.75rem;
-      padding: 0 var(--space-3);
-      border: 0;
-      border-radius: var(--radius-sm);
-      background: none;
-      color: var(--text-muted);
-      font-size: var(--text-xs);
-      font-weight: 500;
-      cursor: pointer;
-    }
-    .segmented__item:hover {
-      color: var(--text);
-    }
-    .segmented__item[aria-pressed='true'] {
-      background: var(--bg-active);
-      color: var(--text);
-    }
   `,
 })
 export class SettingsPage implements OnInit {
@@ -298,6 +281,7 @@ export class SettingsPage implements OnInit {
           loggedIn: null,
           authMethod: null,
           plan: null,
+          testedVersion: '',
         }),
     );
   }

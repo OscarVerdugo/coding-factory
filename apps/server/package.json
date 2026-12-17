@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@factory/engine": "*",
     "@factory/shared": "*",
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.8",
