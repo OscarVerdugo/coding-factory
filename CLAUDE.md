@@ -7,7 +7,7 @@
 - Dependency additions and version changes: propose first, install after approval.
 
 ## Project state
-- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16), M3 done (updates board, spec editor, approval, worktree + branch per update; not committed). Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
+- Phase: v0.1, M1 done (skeleton), M2 done (projects, repos, folder picker, settings), UI design system done (2026-12-16), M3 done (updates board, spec editor, approval by hash, worktree + branch per update), merged to `master` 2026-12-16 (PR #4). Next: M4 (engine: driver interface, CliDriver, FakeDriver, live Run tab). Carried into M4: "Draft with agent" (run of kind `spec`), markdown preview for the spec (needs a new dependency such as `marked` + a sanitizer: propose first), the agent commits `specs/<KEY>.md` on its branch. Source of truth for v0.1: `docs/design-v0.1.md`. Decisions: `docs/decisions/`. Backlog: `docs/roadmap.md`.
 - When a decision changes, update the ADR (or add a new one that supersedes it) in the same change.
 - Metrics about the factory must be real numbers from its own logs. Never invent figures for README, docs or write-ups.
 
