@@ -276,6 +276,19 @@ describe('QA checklist', { timeout: GIT_TIMEOUT_MS }, () => {
     expect(done.json<QaState>().update.state).toBe('ready_to_merge');
   });
 
+  it('says that the usage limit stopped the checklist, until one is written', async () => {
+    const { t, update } = await inQa(['text-only', 'usage-limit', 'qa-gen']);
+    const [genRun] = await get<Run[]>(t, `/api/updates/${update.id}/runs`);
+    expect(genRun!.status).toBe('error');
+    const checklist = await qa(t, update.id);
+    expect(checklist.items).toEqual([]);
+    expect(checklist.problem).toMatch(/usage limit was reached/);
+
+    const regenerated = await post(t, `/api/updates/${update.id}/qa/generate`);
+    await waitEnded(t, update.id, regenerated.json<QaRunResponse>().run.id);
+    expect((await qa(t, update.id)).problem).toBeNull();
+  });
+
   it('refuses checklist changes outside QA', async () => {
     const { t, update } = await inReview();
     const add = await post(t, `/api/updates/${update.id}/qa/items`, {

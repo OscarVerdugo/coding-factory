@@ -31,11 +31,13 @@ export type QaItem = z.infer<typeof QaItem>;
  * The checklist of an update. `generating` is true while a `qa_gen` run writes it.
  * `current` is false when the code changed after the checklist was checked: the statuses
  * shown are from the earlier code and go back to pending when the code is approved again.
+ * `problem` says why the agent's last attempt wrote no checklist, while there are no items.
  */
 export const QaChecklist = z.object({
   items: z.array(QaItem),
   generating: z.boolean(),
   current: z.boolean(),
+  problem: z.string().nullable(),
 });
 export type QaChecklist = z.infer<typeof QaChecklist>;
 

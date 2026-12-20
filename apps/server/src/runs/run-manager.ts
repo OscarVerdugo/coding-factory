@@ -82,6 +82,8 @@ interface ActiveRun {
   seq: number;
   /** Errors of the last turn, for the end message. */
   lastTurnErrors: string[];
+  /** What the CLI last said about the user's usage limit. */
+  limit: RunEventOf<'limit'> | null;
   /** Final text of the last turn, for run kinds that produce a document (spec). */
   lastTurnText: string | null;
   finished: Promise<void>;
@@ -170,6 +172,7 @@ export class RunManager {
       setupFailure: null,
       seq: 0,
       lastTurnErrors: [],
+      limit: null,
       lastTurnText: null,
       finished: Promise.resolve(),
       pending: new Map(),
@@ -470,7 +473,7 @@ export class RunManager {
         const at = this.now();
         let rawStored = false;
         for (const event of output.events) {
-          if (event.type === 'message.delta') {
+          if (event.type === 'message.delta' || event.type === 'activity') {
             this.publishEvent(active, null, event, at);
             continue;
           }
@@ -480,6 +483,7 @@ export class RunManager {
             active.lastTurnErrors = event.errors;
             active.lastTurnText = event.text;
           }
+          if (event.type === 'limit') active.limit = event;
           if (event.type === 'permission.request') this.onPermissionRequest(active, event);
           if (event.type === 'permission.resolved') this.clearPending(active, event.requestId);
           if (event.type === 'run.ended') ended = event;
@@ -568,6 +572,8 @@ export class RunManager {
           endMessage(reason, {
             driverError: ended === null ? 'The run ended without a final event.' : ended.error,
             turnErrors: active.lastTurnErrors,
+            limit: active.limit?.status === 'rejected' ? active.limit : null,
+            now: this.now(),
           }),
         endedAt: this.now(),
       })

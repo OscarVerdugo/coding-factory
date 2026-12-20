@@ -30,6 +30,23 @@ export function implementPrompt(key: string, specPath: string, spec: string): st
   ].join('\n');
 }
 
+/** First message of an `implement` run that continues the session of an unfinished one. */
+export function continuePrompt(key: string, specPath: string, spec: string): string {
+  return [
+    `Your work on update ${key} stopped before it was finished. Continue from where it stopped; do not start over.`,
+    '',
+    'First check what is already done with `git status`, `git log` and `git diff`: the last command or edit may have been cut halfway.',
+    `Then finish it: meet every acceptance criterion and cover each one with a test. Make sure typecheck and tests pass, and commit your work on the current branch, with \`${specPath}\` if it is not committed yet.`,
+    'End with a short summary of the whole update: what changed, and how you verified it.',
+    '',
+    'The approved spec, which may have changed since you started:',
+    '',
+    '<spec>',
+    spec.trimEnd(),
+    '</spec>',
+  ].join('\n');
+}
+
 /** Instructions added to a `spec` run: read-only, answer with the spec. */
 export const SPEC_SYSTEM_PROMPT = [
   'You are running inside coding-factory, a local app that drives Claude Code for its user.',

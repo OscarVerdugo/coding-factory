@@ -36,7 +36,12 @@ const ITEM: QaItem = {
 };
 const OTHER: QaItem = { ...ITEM, id: 2, title: 'Print layout', source: 'diff', risk: 'high' };
 
-const CHECKLIST: QaChecklist = { items: [ITEM, OTHER], generating: false, current: true };
+const CHECKLIST: QaChecklist = {
+  items: [ITEM, OTHER],
+  generating: false,
+  current: true,
+  problem: null,
+};
 
 function text(el: HTMLElement): string {
   return el.textContent?.replace(/\s+/g, ' ') ?? '';
@@ -261,19 +266,41 @@ describe('QaPanel', () => {
   });
 
   it('shows the writing state while the agent writes the checklist', async () => {
-    await open(UPDATE, { items: [], generating: true, current: true });
+    await open(UPDATE, { items: [], generating: true, current: true, problem: null });
     expect(text(el)).toContain('Writing the checklist');
     expect(button(el, 'Add check')).toBeUndefined();
     button(el, 'Open Run tab')!.click();
     expect(opened).toEqual(['run']);
   });
 
+  it('says why the checklist was not written', async () => {
+    const problem = "Claude's usage limit was reached before the agent finished.";
+    await open(UPDATE, { items: [], generating: false, current: true, problem });
+    expect(text(el)).toContain('The checklist was not written');
+    expect(text(el)).toContain(problem);
+    expect(text(el)).not.toContain('No manual checks');
+  });
+
+  it('finishes QA with no checks only after a confirmation that names the risk', async () => {
+    await open(
+      { ...UPDATE, risk: 'high' },
+      { items: [], generating: false, current: true, problem: null },
+    );
+    confirm.mockResolvedValueOnce(false);
+    button(el, 'Finish QA')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    http.expectNone('/api/updates/5/qa/complete');
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('its risk is high') }),
+    );
+  });
+
   it('finishes QA with no checks', async () => {
-    await open(UPDATE, { items: [], generating: false, current: true });
+    await open(UPDATE, { items: [], generating: false, current: true, problem: null });
     expect(text(el)).toContain('No manual checks');
     button(el, 'Finish QA')!.click();
     (await nextRequest(http, '/api/updates/5/qa/complete')).flush({
-      checklist: { items: [], generating: false, current: true },
+      checklist: { items: [], generating: false, current: true, problem: null },
       update: { ...UPDATE, state: 'ready_to_merge' },
     } satisfies QaState);
     await until(() => expect(changed).toHaveBeenCalled());
@@ -307,6 +334,7 @@ describe('QaPanel', () => {
       items: [],
       generating: true,
       current: true,
+      problem: null,
     });
     await until(() => expect(text(el)).toContain('Writing the checklist'));
   });

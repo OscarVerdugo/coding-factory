@@ -131,8 +131,9 @@ export class ApiService {
     );
   }
 
-  startRun(updateId: number): Promise<Run> {
-    return firstValueFrom(this.http.post<Run>(`/api/updates/${updateId}/run`, {}));
+  /** Continues an unfinished implementation, unless `fresh` asks for a new session. */
+  startRun(updateId: number, fresh: boolean): Promise<Run> {
+    return firstValueFrom(this.http.post<Run>(`/api/updates/${updateId}/run`, { fresh }));
   }
 
   listRuns(updateId: number): Promise<Run[]> {

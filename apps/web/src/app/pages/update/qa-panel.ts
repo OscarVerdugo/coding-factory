@@ -232,14 +232,20 @@ function toInput(draft: ItemDraft): QaItemInput {
           @if (c.items.length === 0) {
             @if (form() === null) {
               <ui-empty-state
-                title="No manual checks"
-                description="Add a check, or finish QA if nothing here needs a human eye."
+                [title]="c.problem ? 'The checklist was not written' : 'No manual checks'"
+                [description]="
+                  c.problem ?? 'Add a check, or finish QA if nothing here needs a human eye.'
+                "
               >
-                <svg icon lucideCircleCheck aria-hidden="true"></svg>
+                @if (c.problem) {
+                  <svg icon lucideTriangleAlert aria-hidden="true"></svg>
+                } @else {
+                  <svg icon lucideCircleCheck aria-hidden="true"></svg>
+                }
                 @if (u.state === 'qa') {
                   <button
                     ui-button
-                    variant="primary"
+                    [variant]="c.problem ? 'secondary' : 'primary'"
                     size="sm"
                     type="button"
                     [loading]="acting() === 'complete'"
@@ -767,7 +773,18 @@ export class QaPanel {
     );
   }
 
+  /** Offered only on an empty checklist, so it always means merging with no manual check. */
   protected async complete(): Promise<void> {
+    const u = this.update();
+    const confirmed = await this.confirmer.confirm({
+      title: 'Finish QA with no checks?',
+      message: `Nobody checked this change by hand${
+        u.risk !== null ? `, and its risk is ${RISK_LABEL[u.risk].toLowerCase()}` : ''
+      }. It will be ready to merge.`,
+      target: `${u.key} · ${u.title}`,
+      confirmLabel: 'Finish QA',
+    });
+    if (!confirmed) return;
     const ok = await this.act('complete', 'Could not finish QA', () =>
       this.api.completeQa(this.update().id),
     );

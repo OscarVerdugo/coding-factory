@@ -6,7 +6,10 @@ import type { AgentProcess, SpawnFn } from './cli-driver';
 import { CliDriver } from './cli-driver';
 import { TESTED_CLAUDE_VERSION } from './stream-json';
 
-/** Recorded runs of the real CLI, in `fixtures/cli-<version>/<name>.jsonl`. */
+/**
+ * Recorded runs of the real CLI, in `fixtures/cli-<version>/<name>.jsonl`. `usage-limit`
+ * has only the limit, error and result events of its run, after the init of `text-only`.
+ */
 export type FixtureName =
   | 'text-only'
   | 'tools'
@@ -18,7 +21,8 @@ export type FixtureName =
   | 'permission-allow'
   | 'permission-deny'
   | 'permission-interrupt'
-  | 'qa-gen';
+  | 'qa-gen'
+  | 'usage-limit';
 
 /** Reads a recorded fixture as stdout lines. */
 export function loadFixture(name: FixtureName, version: string = TESTED_CLAUDE_VERSION): string[] {

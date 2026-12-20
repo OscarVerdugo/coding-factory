@@ -22,6 +22,7 @@ const FIXTURES: FixtureName[] = [
   'permission-deny',
   'permission-interrupt',
   'qa-gen',
+  'usage-limit',
 ];
 
 function mapAll(name: FixtureName): RunEvent[] {
@@ -145,6 +146,41 @@ describe('stream-json mapping (recorded fixtures)', () => {
     expect(turnEndReason(interrupted!, false)).toBe('interrupted');
     expect(turnEndReason({ ...interrupted!, terminalReason: null }, true)).toBe('interrupted');
     expect(turnEndReason({ ...interrupted!, terminalReason: null }, false)).toBe('error');
+  });
+
+  it('usage-limit: the limit is an error, although the CLI calls the result a success', () => {
+    expect(mapAll('usage-limit').filter((e) => e.type === 'limit')).toEqual([
+      {
+        type: 'limit',
+        status: 'warning',
+        window: 'five_hour',
+        usedPercent: 99,
+        resetsAt: new Date(1797748800 * 1000).toISOString(),
+      },
+      expect.objectContaining({ status: 'rejected', usedPercent: 101 }),
+    ]);
+    const raw = parseLine(loadFixture('usage-limit').at(-1)!)!;
+    const result = readTurnResult(raw)!;
+    expect(result).toMatchObject({ subtype: 'success', isError: true });
+    expect(result.errors).toEqual([expect.stringContaining('5-hour limit')]);
+    expect(turnEndReason(result, false)).toBe('error');
+  });
+
+  it('limit: with extra usage the agent goes on, so it is only a warning', () => {
+    const info = { status: 'rejected', isUsingOverage: true };
+    expect(mapCliEvent({ type: 'rate_limit_event', rate_limit_info: info }).events).toEqual([
+      { type: 'limit', status: 'warning', window: null, usedPercent: null, resetsAt: null },
+    ]);
+  });
+
+  it('tools: says which tool call the agent is writing, live only', () => {
+    const activity = mapAll('tools').filter((e) => e.type === 'activity' && e.kind === 'tool');
+    expect(activity.map((e) => e.type === 'activity' && e.tool)).toEqual([
+      'Read',
+      'Read',
+      'Edit',
+      'Bash',
+    ]);
   });
 
   it('resume: turn cost comes from the last turn, not the cumulative session total', () => {

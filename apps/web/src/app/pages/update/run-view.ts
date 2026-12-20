@@ -1,7 +1,9 @@
 import {
   SETUP_OUTPUT_MAX_LENGTH,
+  formatReset,
   type EndReason,
   type RunEvent,
+  type RunEventOf,
   type RunEventRecord,
   type RunKind,
   type RunStatus,
@@ -19,9 +21,17 @@ export interface RunLog {
   streaming: ReadonlyMap<string, string>;
   /** Live output of the setup command, until `setup.ended` brings the stored end of it. */
   setupOutput: string;
+  /** What the agent is thinking about or writing now, until its stored event arrives. */
+  activity: { event: RunEventOf<'activity'>; at: string } | null;
 }
 
-export const EMPTY_LOG: RunLog = { events: [], lastSeq: 0, streaming: new Map(), setupOutput: '' };
+export const EMPTY_LOG: RunLog = {
+  events: [],
+  lastSeq: 0,
+  streaming: new Map(),
+  setupOutput: '',
+  activity: null,
+};
 
 export function logFrom(events: RunEventRecord[]): RunLog {
   return addStored(EMPTY_LOG, events);
@@ -44,7 +54,14 @@ export function addStored(log: RunLog, records: RunEventRecord[]): RunLog {
     lastSeq: fresh.at(-1)!.seq,
     streaming,
     setupOutput: fresh.some((r) => r.event.type === 'setup.ended') ? '' : log.setupOutput,
+    // The limit is reported at any time; it does not mean the agent finished a step.
+    activity: fresh.every((r) => r.event.type === 'limit') ? log.activity : null,
   };
+}
+
+/** The agent started to think or to write a tool call. */
+export function addActivity(log: RunLog, event: RunEventOf<'activity'>, at: string): RunLog {
+  return { ...log, activity: { event, at } };
 }
 
 /** Appends a streaming delta, unless the final message for it is already stored. */
@@ -55,7 +72,7 @@ export function addDelta(log: RunLog, messageId: string, text: string): RunLog {
   if (done) return log;
   const streaming = new Map(log.streaming);
   streaming.set(messageId, (streaming.get(messageId) ?? '') + text);
-  return { ...log, streaming };
+  return { ...log, streaming, activity: null };
 }
 
 /** Appends live output of the setup command, unless it already ended. */
@@ -285,6 +302,68 @@ export function runItems(log: RunLog): RunItem[] {
   return items;
 }
 
+const WRITING: Record<string, string> = {
+  Bash: 'Writing a command',
+  PowerShell: 'Writing a command',
+  Edit: 'Writing an edit',
+  Write: 'Writing a file',
+  NotebookEdit: 'Writing an edit',
+  StructuredOutput: 'Writing the answer',
+};
+
+/**
+ * What the agent is doing now and since when. The log shows a step only when it is
+ * complete, so a long command or a long thought would look like a run that is stuck.
+ * Null when the log already shows it: streaming text, or a question for the user.
+ */
+export function liveStatus(log: RunLog): { label: string; since: string } | null {
+  if (log.streaming.size > 0) return null;
+  if (log.activity !== null) {
+    const { kind, tool } = log.activity.event;
+    const label = kind === 'thinking' ? 'Thinking' : (WRITING[tool ?? ''] ?? `Preparing ${tool}`);
+    return { label, since: log.activity.at };
+  }
+  const running = new Map<string, { label: string; since: string }>();
+  const asking = new Set<string>();
+  let last: string | null = null;
+  for (const { event, at } of log.events) {
+    if (event.type === 'limit') continue;
+    last = at;
+    if (event.type === 'tool.call') {
+      const command = event.name === 'Bash' || event.name === 'PowerShell';
+      running.set(event.id, {
+        label: command ? 'Running a command' : `Running ${event.name}`,
+        since: at,
+      });
+    } else if (event.type === 'tool.result') running.delete(event.id);
+    else if (event.type === 'permission.denied') running.delete(event.toolUseId);
+    else if (event.type === 'permission.request') asking.add(event.requestId);
+    else if (event.type === 'permission.resolved') asking.delete(event.requestId);
+    else if (event.type === 'turn.ended') running.clear();
+  }
+  if (asking.size > 0 || last === null) return null;
+  return [...running.values()].at(-1) ?? { label: 'Working', since: last };
+}
+
+/** A warning when the user's Claude plan limit is close, until it resets. */
+export function limitWarning(log: RunLog, now: Date): string | null {
+  const limit = log.events.findLast((r) => r.event.type === 'limit')?.event;
+  if (limit?.type !== 'limit' || limit.status !== 'warning') return null;
+  if (limit.resetsAt !== null && new Date(limit.resetsAt) <= now) return null;
+  const name =
+    limit.window === 'five_hour'
+      ? '5-hour usage limit'
+      : limit.window?.startsWith('seven_day')
+        ? 'weekly usage limit'
+        : 'usage limit';
+  const used =
+    limit.usedPercent !== null
+      ? `${limit.usedPercent}% of your ${name} is used.`
+      : `You are close to your ${name}.`;
+  const reset = limit.resetsAt !== null ? ` It resets at ${formatReset(limit.resetsAt, now)}.` : '';
+  return `${used}${reset} If it runs out, the run stops; an implementation can be continued later.`;
+}
+
 /** What a run was for. */
 export const RUN_KIND_LABEL: Record<RunKind, string> = {
   spec: 'Spec draft',
@@ -323,6 +402,12 @@ export function formatDuration(ms: number): string {
   if (s < 60) return `${s.toFixed(1)}s`;
   const m = Math.floor(s / 60);
   return `${m}m ${Math.round(s % 60)}s`;
+}
+
+/** Whole seconds, for a counter that ticks: `45s`, `1m 44s`. */
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
 export function isActive(status: RunStatus): boolean {
