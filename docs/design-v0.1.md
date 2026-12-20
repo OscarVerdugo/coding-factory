@@ -229,7 +229,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
    - **Run:** live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code) and the Git panel (Push branch, Merge into base; Push base after the merge).
-   - **QA:** checklist with pass/fail and notes, add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
+   - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Git:** branch actions (push, merge, discard), each behind a confirmation.
 4. **Settings:** allowed roots, worktrees folder, default model, detected `claude` version and login status (`claude auth status`, read-only).
 

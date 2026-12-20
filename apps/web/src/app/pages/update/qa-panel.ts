@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -27,6 +28,7 @@ import {
   LucideX,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
+import { InlineCodePipe } from '../../shared/inline-code';
 import { RISK_LABEL } from '../../shared/update-state';
 import { ConfirmService } from '../../ui/confirm';
 import { UiButton } from '../../ui/button';
@@ -71,6 +73,8 @@ function toInput(draft: ItemDraft): QaItemInput {
 @Component({
   selector: 'app-qa-panel',
   imports: [
+    InlineCodePipe,
+    NgTemplateOutlet,
     UiButton,
     UiEmptyState,
     UiField,
@@ -266,7 +270,11 @@ function toInput(draft: ItemDraft): QaItemInput {
                   </span>
                   <div class="qa-item__main">
                     <div class="qa-item__head">
-                      <span class="qa-item__title">{{ item.title }}</span>
+                      <span class="qa-item__title"
+                        ><ng-container
+                          [ngTemplateOutlet]="inline"
+                          [ngTemplateOutletContext]="{ $implicit: item.title }"
+                      /></span>
                       <span class="mono subtle qa-item__source">{{
                         sourceLabel[item.source]
                       }}</span>
@@ -277,13 +285,21 @@ function toInput(draft: ItemDraft): QaItemInput {
                     @if (item.steps.length > 0) {
                       <ol class="qa-item__steps">
                         @for (step of item.steps; track $index) {
-                          <li>{{ step }}</li>
+                          <li>
+                            <ng-container
+                              [ngTemplateOutlet]="inline"
+                              [ngTemplateOutletContext]="{ $implicit: step }"
+                            />
+                          </li>
                         }
                       </ol>
                     }
                     @if (item.expected) {
                       <p class="qa-item__expected">
-                        <span class="subtle">Expect</span> {{ item.expected }}
+                        <span class="subtle">Expect</span>&ngsp;<ng-container
+                          [ngTemplateOutlet]="inline"
+                          [ngTemplateOutletContext]="{ $implicit: item.expected }"
+                        />
                       </p>
                     }
                     @if (item.note && failing() !== item.id) {
@@ -421,6 +437,17 @@ function toInput(draft: ItemDraft): QaItemInput {
         </div>
       }
     </section>
+
+    <!-- Untrusted text: interpolation escapes it. The ng-container keeps spaces out of the parts. -->
+    <ng-template #inline let-value>
+      @for (part of value | inlineCode; track $index) {
+        @if (part.code) {
+          <code>{{ part.text }}</code>
+        } @else {
+          <ng-container>{{ part.text }}</ng-container>
+        }
+      }
+    </ng-template>
   `,
   styles: `
     :host {
@@ -502,6 +529,11 @@ function toInput(draft: ItemDraft): QaItemInput {
       gap: var(--space-2);
       min-width: 0;
     }
+    .qa-item__main code {
+      padding: 0.1em 0.35em;
+      border-radius: var(--radius-sm);
+      background: var(--bg-hover);
+    }
     .qa-item__head {
       display: flex;
       flex-wrap: wrap;
@@ -513,6 +545,7 @@ function toInput(draft: ItemDraft): QaItemInput {
       font-weight: 500;
       line-height: 1.4;
       text-wrap: pretty;
+      overflow-wrap: anywhere;
     }
     .qa-item[data-status='passed'] .qa-item__title {
       color: var(--text-muted);
