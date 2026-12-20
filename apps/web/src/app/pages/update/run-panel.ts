@@ -44,6 +44,7 @@ import { ToastService } from '../../ui/toast';
 import {
   EMPTY_LOG,
   END_REASON_LABEL,
+  RUN_KIND_LABEL,
   RUN_STATUS,
   addDelta,
   addStored,
@@ -113,15 +114,17 @@ const STICK_PX = 48;
             <select
               id="run-select"
               class="input run-select"
-              [value]="r.id"
               (change)="select(+$any($event.target).value)"
             >
               @for (item of runs(); track item.id; let i = $index) {
-                <option [value]="item.id">
-                  #{{ runs().length - i }} · {{ status(item.status).label }}
+                <option [value]="item.id" [selected]="item.id === r.id">
+                  #{{ runs().length - i }} · {{ kindLabel[item.kind] }} ·
+                  {{ status(item.status).label }}
                 </option>
               }
             </select>
+          } @else {
+            <span class="run-kind">{{ kindLabel[r.kind] }}</span>
           }
           <span [class]="statusChip()">
             @if (r.status === 'running') {
@@ -176,7 +179,8 @@ const STICK_PX = 48;
                 [loading]="acting() === 'start'"
                 (click)="start()"
               >
-                <svg lucidePlay aria-hidden="true"></svg>Run again
+                <svg lucidePlay aria-hidden="true"></svg
+                >{{ implemented() ? 'Run again' : 'Run agent' }}
               </button>
             }
           }
@@ -218,6 +222,9 @@ const STICK_PX = 48;
           </ui-empty-state>
         }
       } @else {
+        @if (nextStep(); as next) {
+          <p class="callout run-next"><strong>Next:</strong> {{ next }}</p>
+        }
         <ol class="log" #log (scroll)="onScroll()" aria-label="Run events">
           @for (item of items(); track item.key) {
             @switch (item.kind) {
@@ -467,6 +474,7 @@ const STICK_PX = 48;
     }
     .log {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: var(--space-3);
       max-height: min(70vh, 48rem);
       overflow-y: auto;
@@ -476,6 +484,7 @@ const STICK_PX = 48;
     }
     .entry {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: var(--space-1);
       min-width: 0;
     }
@@ -642,6 +651,12 @@ const STICK_PX = 48;
     .turn--end {
       color: var(--text-muted);
     }
+    .run-kind {
+      font-size: var(--text-sm);
+    }
+    .run-next {
+      margin: var(--space-4) var(--space-4) 0;
+    }
     .run-callout {
       margin: 0 var(--space-4) var(--space-4);
     }
@@ -692,6 +707,29 @@ export class RunPanel {
   protected readonly canRun = computed(
     () => this.update().state === 'spec_approved' && !this.runs().some((r) => isActive(r.status)),
   );
+  /** An implementation ran before: the button offers another one. */
+  protected readonly implemented = computed(() => this.runs().some((r) => r.kind === 'implement'));
+  /** A finished run does not say what comes after it; the update's state does. */
+  protected readonly nextStep = computed(() => {
+    if (this.runs().some((r) => isActive(r.status))) return null;
+    switch (this.update().state) {
+      case 'spec_draft':
+        return 'review the spec in the Spec tab and approve it.';
+      case 'spec_approved':
+        return this.implemented()
+          ? 'the implementation is not finished. Run the agent again.'
+          : 'the spec is approved and nothing is implemented yet. Run the agent to build it.';
+      case 'agent_done':
+      case 'in_review':
+        return 'review the changes in the Diff tab.';
+      case 'qa':
+        return 'go through the checks in the QA tab.';
+      case 'ready_to_merge':
+        return 'every check passed. Merge it from the Diff tab.';
+      default:
+        return null;
+    }
+  });
   protected readonly items = computed(() => runItems(this.log()));
   protected readonly waitingOnYou = computed(() => pendingPermissions(this.items()).length);
   protected readonly statusChip = computed(() => {
@@ -699,6 +737,7 @@ export class RunPanel {
     return r ? chipClass(RUN_STATUS[r.status].tone) : 'chip';
   });
 
+  protected readonly kindLabel = RUN_KIND_LABEL;
   protected readonly reasonLabel = END_REASON_LABEL;
   protected readonly cost = formatCost;
   protected readonly duration = formatDuration;
