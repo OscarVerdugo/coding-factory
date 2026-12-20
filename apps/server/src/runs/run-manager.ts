@@ -10,12 +10,12 @@ import type {
 } from '@factory/shared';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db';
-import { auditLog, permissionGrants, runEvents, runs } from '../db/schema';
+import { auditLog, permissionGrants, runEvents, runs, updates } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { getOwner } from '../services/owner';
 import { SERVER_RESTART_MESSAGE, endMessage } from './end-message';
 import type { TopicHub } from './hub';
-import { updateTopic } from './hub';
+import { projectTopic, updateTopic } from './hub';
 import { setupDonePrompt } from './prompts';
 import { SETUP_TIMEOUT_MS, startSetup, type SetupHandle } from './setup';
 
@@ -182,6 +182,7 @@ export class RunManager {
     };
     this.active.set(row.id, active);
     active.finished = this.consume(active, params);
+    this.publishProject(params.updateId);
     return toRun(row);
   }
 
@@ -566,6 +567,8 @@ export class RunManager {
         numTurns: row.numTurns + event.numTurns,
         ...(event.reason === 'interrupted' ? { status: 'waiting' as const } : {}),
       };
+    } else if (event.type === 'usage' && event.model !== undefined) {
+      changes = { model: event.model };
     } else if (event.type === 'user.message') {
       changes = { status: 'running' };
     }
@@ -617,6 +620,17 @@ export class RunManager {
       endMessage: run.endMessage,
     });
     this.hub.publish({ type: 'run.changed', topic: updateTopic(active.updateId), run });
+    this.publishProject(active.updateId);
+  }
+
+  /** Tells the project page that a run of one of its updates started or ended. */
+  private publishProject(updateId: number): void {
+    const row = this.db
+      .select({ projectId: updates.projectId })
+      .from(updates)
+      .where(eq(updates.id, updateId))
+      .get();
+    if (row) this.hub.publish({ type: 'project.changed', topic: projectTopic(row.projectId) });
   }
 
   private publishEvent(active: ActiveRun, seq: number | null, event: RunEvent, at: Date): void {

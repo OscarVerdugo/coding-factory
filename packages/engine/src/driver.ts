@@ -42,6 +42,10 @@ export interface StartRunInput {
   repoConfigOnly?: boolean;
   /** Load no skills or commands, the CLI's own included. */
   disableSkills?: boolean;
+  /** Skills of the repo to leave out. With `repoConfigOnly`, the CLI's own are always out. */
+  skillsOff?: readonly string[];
+  /** A Claude Code plugin folder to load in this session, with the host's skills. */
+  pluginDir?: string;
 }
 
 export interface PermissionAnswer {

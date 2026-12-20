@@ -134,6 +134,21 @@ describe('buildCliArgs', () => {
     expect(args[args.indexOf('--tools') + 1]).toBe('Read,Bash');
   });
 
+  it('loads the skills of the repo and of a plugin folder, but not those of the CLI', () => {
+    const args = buildCliArgs({
+      ...input,
+      repoConfigOnly: true,
+      skillsOff: ['old-one'],
+      pluginDir: 'C:/data/skills/1',
+    });
+    expect(args).not.toContain('--disable-slash-commands');
+    expect(args[args.indexOf('--plugin-dir') + 1]).toBe('C:/data/skills/1');
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({
+      disableBundledSkills: true,
+      skillOverrides: { 'old-one': 'off' },
+    });
+  });
+
   it('passes a JSON Schema for the final answer as one argument', () => {
     const schema = { type: 'object', properties: { items: { type: 'array' } } };
     const args = buildCliArgs({ ...input, jsonSchema: schema });

@@ -32,6 +32,7 @@ import {
 } from '../git/update-git';
 import { HttpError, parseInput } from '../http/errors';
 import type { RunManager } from '../runs/run-manager';
+import type { SkillStore } from '../skills/skill-store';
 import { audit, getOwner, getSettings } from '../services/owner';
 import { findUpdate, setUpdate, toUpdate } from '../services/updates';
 import { listQa, qaPassed, resetQa } from '../services/qa';
@@ -47,6 +48,7 @@ const FileQuery = z.object({ path: z.string().min(1).max(4096) });
 export interface GitRoutesOptions {
   db: Db;
   runs: RunManager;
+  skills: SkillStore;
 }
 
 /**
@@ -55,7 +57,7 @@ export interface GitRoutesOptions {
  */
 export async function gitRoutes(
   app: FastifyInstance,
-  { db, runs }: GitRoutesOptions,
+  { db, runs, skills }: GitRoutesOptions,
 ): Promise<void> {
   /** The update with its worktree and repo folder, both checked against the allowed roots. */
   function load(params: unknown) {
@@ -242,7 +244,7 @@ export async function gitRoutes(
     const items = listQa(db, id);
     const run =
       items.length === 0 && separateQa(update)
-        ? await startQaGen(db, runs, owner.id, { update, repo })
+        ? await startQaGen(db, runs, skills, owner.id, { update, repo })
         : null;
     if (update.diffHashQa !== tree) resetQa(db, id);
     const passed = run === null && update.diffHashQa === tree && qaPassed(items);

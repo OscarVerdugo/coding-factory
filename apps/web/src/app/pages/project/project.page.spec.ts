@@ -2,8 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { ProjectDetail, RepoStatus, Update } from '@factory/shared';
+import type { ProjectDetail, RepoStatus, UpdateListItem } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
+import { LiveService } from '../../core/live.service';
 import { ProjectPage } from './project.page';
 
 const DETAIL: ProjectDetail = {
@@ -40,7 +41,7 @@ const STATUS: RepoStatus = {
   checkedAt: '2026-12-16T00:00:00.000Z',
 };
 
-const UPDATE: Update = {
+const UPDATE: UpdateListItem = {
   id: 5,
   projectId: 3,
   repoId: 11,
@@ -56,17 +57,38 @@ const UPDATE: Update = {
   specPath: 'specs/VBA-1.md',
   createdAt: '2026-12-16T00:00:00.000Z',
   updatedAt: '2026-12-16T00:00:00.000Z',
+  costUsdEstimate: 0.27,
+  mergedAt: null,
+  activeRun: null,
 };
 
-const UPDATES: Update[] = [UPDATE, { ...UPDATE, id: 6, key: 'VBA-2', state: 'discarded' }];
+const UPDATES: UpdateListItem[] = [UPDATE, { ...UPDATE, id: 6, key: 'VBA-2', state: 'discarded' }];
+
+const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+/** Stands in for the socket: keeps the listener of each topic. */
+class FakeLive {
+  readonly topics = new Map<string, () => void>();
+  subscribe(topic: string, listener: { onMessage: () => void }): () => void {
+    this.topics.set(topic, listener.onMessage);
+    return () => this.topics.delete(topic);
+  }
+}
 
 describe('ProjectPage', () => {
   let http: HttpTestingController;
+  let live: FakeLive;
 
   beforeEach(() => {
+    live = new FakeLive();
     TestBed.configureTestingModule({
       imports: [ProjectPage],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: LiveService, useValue: live },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
   });
@@ -82,17 +104,119 @@ describe('ProjectPage', () => {
 
     await vi.waitFor(() => {
       fixture.detectChanges();
-      const text = (fixture.nativeElement as HTMLElement).textContent?.replace(/\s+/g, ' ') ?? '';
-      expect(text).toContain('feature/x');
-      expect(text).toContain('base main');
-      expect(text).toMatch(/Staged\s*1/);
-      expect(text).toMatch(/Modified\s*3/);
-      expect(text).toContain('origin/feature/x');
-      expect(text).toContain('Changes');
-      expect(text).toMatch(/Spec\s*1\s*VBA-1\s*High risk\s*Book by phone/);
-      expect(text).toContain('Show discarded (1)');
+      const card = text((fixture.nativeElement as HTMLElement).querySelector('app-repo-card'));
+      expect(card).toContain('feature/x');
+      expect(card).toContain('base main');
+      expect(card).toContain('1 staged, 3 modified');
+      expect(card).toContain('Changes');
+      expect(card).not.toContain('origin/feature/x');
     });
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('.repo__toggle')!
+      .click();
+    fixture.detectChanges();
+    const card = text((fixture.nativeElement as HTMLElement).querySelector('app-repo-card'));
+    expect(card).toContain('origin/feature/x');
+    expect(card).toContain('C:\\projects\\api');
     fixture.destroy();
+  });
+
+  describe('the updates', () => {
+    async function open(updates: UpdateListItem[]) {
+      const fixture = TestBed.createComponent(ProjectPage);
+      const el = fixture.nativeElement as HTMLElement;
+      fixture.componentRef.setInput('id', 3);
+      fixture.detectChanges();
+      (await nextRequest(http, '/api/projects/3')).flush(DETAIL);
+      (await nextRequest(http, '/api/projects/3/updates')).flush(updates);
+      const until = (check: () => void) =>
+        vi.waitFor(() => {
+          fixture.detectChanges();
+          check();
+        });
+      await until(() => expect(el.querySelector('app-updates-overview')).not.toBeNull());
+      const panel = (id: string) => el.querySelector(`section[aria-labelledby="${id}-title"]`);
+      const button = (label: string) =>
+        [...el.querySelectorAll('button')].find((b) => text(b).startsWith(label));
+      return { fixture, el, panel, button, until };
+    }
+    const at = (n: number) => `2026-12-${String(n).padStart(2, '0')}T00:00:00.000Z`;
+
+    it('puts the open update that changed last in Now, with its next action', async () => {
+      const { fixture, panel } = await open([
+        { ...UPDATE, id: 1, key: 'VBA-1', title: 'Older', updatedAt: at(1) },
+        { ...UPDATE, id: 2, key: 'VBA-2', title: 'Current', state: 'in_review', updatedAt: at(3) },
+        { ...UPDATE, id: 3, key: 'VBA-3', title: 'An idea', state: 'idea', updatedAt: at(9) },
+      ]);
+      const now = panel('now')!;
+      expect(text(now)).toContain('VBA-2');
+      expect(text(now)).toContain('$0.27');
+      expect(text(now.querySelector('[aria-current=step]'))).toBe('Review');
+      const action = now.querySelector<HTMLAnchorElement>('.now__action')!;
+      expect(text(action)).toBe('Review the diff');
+      expect(action.getAttribute('href')).toBe('/updates/2');
+      expect([...panel('next')!.querySelectorAll('.key')].map(text)).toEqual(['VBA-1', 'VBA-3']);
+      expect(panel('done')).toBeNull();
+      fixture.destroy();
+    });
+
+    it.each([
+      ['spec_draft', null, 'Review the spec'],
+      ['spec_draft', 'spec', 'Watch the draft'],
+      ['spec_approved', null, 'Run the agent'],
+      ['running', 'implement', 'Watch the run'],
+      ['qa', null, 'Do the manual checks'],
+      ['ready_to_merge', null, 'Merge'],
+    ] as const)('in %s with run %s the action is "%s"', async (state, activeRun, action) => {
+      const { fixture, panel } = await open([{ ...UPDATE, state, activeRun }]);
+      expect(text(panel('now')!.querySelector('.now__action'))).toBe(action);
+      fixture.destroy();
+    });
+
+    it('offers the first idea when nothing is in progress', async () => {
+      const { fixture, panel } = await open([{ ...UPDATE, state: 'idea' }]);
+      expect(text(panel('now'))).toMatch(/No update in progress\.\s*Start VBA-1/);
+      fixture.destroy();
+    });
+
+    it('shows the last 5 merged updates, and says when a figure was not recorded', async () => {
+      const merged = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+        ...UPDATE,
+        id: n,
+        key: `VBA-${n}`,
+        state: 'merged' as const,
+        mergedAt: at(n),
+      }));
+      merged[6] = { ...merged[6]!, costUsdEstimate: null as unknown as number };
+      const { fixture, panel, button } = await open(merged);
+      const keys = () => [...panel('done')!.querySelectorAll('.key')].map(text);
+      expect(keys()).toEqual(['VBA-7', 'VBA-6', 'VBA-5', 'VBA-4', 'VBA-3']);
+      expect(text(panel('done')!.querySelector('li'))).toContain('cost not recorded');
+      button('Show all (7)')!.click();
+      fixture.detectChanges();
+      expect(keys()).toHaveLength(7);
+      fixture.destroy();
+    });
+
+    it('keeps discarded updates behind a toggle', async () => {
+      const { fixture, panel, button } = await open(UPDATES);
+      expect(text(panel('done'))).not.toContain('VBA-2');
+      button('Show discarded (1)')!.click();
+      fixture.detectChanges();
+      expect(text(panel('done'))).toContain('VBA-2');
+      fixture.destroy();
+    });
+
+    it('loads the list again when a run starts or ends', async () => {
+      const { fixture, panel, until } = await open([{ ...UPDATE, state: 'spec_approved' }]);
+      live.topics.get('project:3')!();
+      (await nextRequest(http, '/api/projects/3/updates')).flush([
+        { ...UPDATE, state: 'running', activeRun: 'implement' },
+      ]);
+      await until(() => expect(text(panel('now'))).toContain('Watch the run'));
+      fixture.destroy();
+      expect(live.topics.size).toBe(0);
+    });
   });
 
   it('edits and clears the setup command, showing a refusal next to the field', async () => {
@@ -126,7 +250,9 @@ describe('ProjectPage', () => {
     };
     const repo = DETAIL.repos[0]!;
 
-    await until(() => expect(card()?.textContent).toMatch(/Setup\s*none/));
+    await until(() => expect(card()).not.toBeNull());
+    card().querySelector<HTMLButtonElement>('.repo__toggle')!.click();
+    await until(() => expect(card().textContent).toMatch(/Setup\s*none/));
     await edit();
     expect(card().textContent).toContain("npm ci also runs the repo's install scripts");
     (await save('npm ci && x')).flush(

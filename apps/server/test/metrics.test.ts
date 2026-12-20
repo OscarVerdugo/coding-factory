@@ -3,6 +3,7 @@ import {
   type QaStatus,
   type RunEvent,
   type RunKind,
+  type UpdateListItem,
   type UpdateState,
 } from '@factory/shared';
 import { eq } from 'drizzle-orm';
@@ -483,5 +484,14 @@ describe('metrics of a real flow', { timeout: GIT_TIMEOUT_MS }, () => {
       now: { passed: items.length, failed: 0, pending: 0 },
       failedOnce: 0,
     });
+
+    // The project page shows the same cost, and when it was merged.
+    const list = `/api/projects/${ctx.update.projectId}/updates`;
+    await post(t, list, { title: 'An idea', repoId: ctx.update.repoId });
+    const [merged, idea] = await get<UpdateListItem[]>(t, list);
+    expect(merged!.costUsdEstimate).toBeCloseTo(result.runs.total.costUsdEstimate!);
+    expect(Date.parse(merged!.mergedAt!)).toBeGreaterThan(0);
+    expect(merged!.activeRun).toBeNull();
+    expect(idea).toMatchObject({ costUsdEstimate: null, mergedAt: null, activeRun: null });
   });
 });

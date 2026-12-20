@@ -278,7 +278,13 @@ export class MetricsPanel {
         value: qa.failedOnce === null ? null : String(qa.failedOnce),
         missing: this.missingText(qa.failedOnceMissing),
       },
-    ];
+      {
+        label: 'Skills used',
+        hint: 'Loaded by the agent, and how many times',
+        value: m.skills.map((s) => (s.uses > 1 ? `${s.name} ×${s.uses}` : s.name)).join(', '),
+        missing: '',
+      },
+    ].map((figure) => (figure.value === '' ? { ...figure, value: 'None' } : figure));
   });
 
   protected readonly rows = computed((): Row[] => {

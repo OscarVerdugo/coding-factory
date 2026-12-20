@@ -19,7 +19,7 @@ The app orchestrates the unmodified Claude Code harness rather than rebuilding a
 - Local only: the server binds 127.0.0.1 and requires an access token exchanged for a session cookie.
 - Long sessions with the app open in a browser tab beside the editor, often on a large desktop monitor.
 - Content is technical: repo paths, branch names, commit SHAs, diffs, agent transcripts, costs in USD, key-prefixed update ids such as `CF-12`.
-- Planned surfaces: projects and repos (built), settings (built), updates board, live agent run view, diff viewer on CodeMirror 6, QA checklists, rules, agents, skills, orchestrator chat.
+- Built surfaces: projects and repos, project page (update in progress, next, done), project chat, skills, spec editor, live run, diff, QA, merge, metrics, settings. Planned: rules, agents, orchestrator chat with tools.
 
 ## Capabilities and Constraints
 - Stack: Angular 22 (standalone components, signals, OnPush), Fastify, SQLite. UI base: Angular CDK (headless), Lucide icons via `@lucide/angular`, Geist and Geist Mono served locally from `@fontsource-variable`.

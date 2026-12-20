@@ -42,7 +42,7 @@ const QA_UPDATE_PROMPT = [
 ].join('\n');
 
 /** The text inside the last `<tag>...</tag>`, trimmed; null when there is none or it is empty. */
-function lastBlock(text: string | null, tag: string): string | null {
+export function lastBlock(text: string | null, tag: string): string | null {
   if (text === null) return null;
   const end = text.lastIndexOf(`</${tag}>`);
   if (end < 0) return null;

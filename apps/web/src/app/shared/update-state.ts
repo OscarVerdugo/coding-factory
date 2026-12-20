@@ -1,4 +1,4 @@
-import type { Risk, UpdateState } from '@factory/shared';
+import type { Risk, RunKind, UpdateState } from '@factory/shared';
 
 export type ChipTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'violet';
 
@@ -21,23 +21,31 @@ export const STATE_INFO: Record<UpdateState, StateInfo> = {
   discarded: { label: 'Discarded', tone: 'neutral' },
 };
 
-export interface Lane {
-  id: string;
-  label: string;
-  states: readonly UpdateState[];
-}
+/** The steps of an update, as the project page shows them. */
+export const STAGES = ['Spec', 'Code', 'Review', 'QA', 'Merge'] as const;
 
-/** Board columns, in lifecycle order (design-v0.1 §5). Discarded updates are listed apart. */
-export const LANES: readonly Lane[] = [
-  { id: 'idea', label: 'Idea', states: ['idea'] },
-  { id: 'spec', label: 'Spec', states: ['spec_draft'] },
-  { id: 'approved', label: 'Approved', states: ['spec_approved'] },
-  { id: 'running', label: 'Running', states: ['running'] },
-  { id: 'review', label: 'Review', states: ['agent_done', 'in_review'] },
-  { id: 'qa', label: 'QA', states: ['qa'] },
-  { id: 'ready', label: 'Ready', states: ['ready_to_merge'] },
-  { id: 'merged', label: 'Merged', states: ['merged'] },
-];
+/** For each state of an open update: its step and what the user does next. */
+const NEXT: Partial<Record<UpdateState, { stage: number; action: string }>> = {
+  spec_draft: { stage: 0, action: 'Review the spec' },
+  spec_approved: { stage: 1, action: 'Run the agent' },
+  running: { stage: 1, action: 'Watch the run' },
+  agent_done: { stage: 2, action: 'Review the diff' },
+  in_review: { stage: 2, action: 'Review the diff' },
+  qa: { stage: 3, action: 'Do the manual checks' },
+  ready_to_merge: { stage: 4, action: 'Merge' },
+};
+
+/** Null for an update with no work in progress: an idea, merged or discarded. */
+export function nextStep(
+  state: UpdateState,
+  activeRun: RunKind | null,
+): { stage: number; action: string } | null {
+  const next = NEXT[state];
+  if (next === undefined) return null;
+  if (activeRun === 'spec') return { ...next, action: 'Watch the draft' };
+  if (activeRun === 'qa_gen') return { ...next, action: 'Open the checks' };
+  return next;
+}
 
 export const RISK_LABEL: Record<Risk, string> = { low: 'Low', medium: 'Medium', high: 'High' };
 

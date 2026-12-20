@@ -31,6 +31,7 @@ import {
   specReplyPrompt,
 } from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
+import type { SkillStore } from '../skills/skill-store';
 import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
 import { sha256 } from '../services/specs';
 import {
@@ -63,13 +64,14 @@ export function draftQuestions(runs: RunManager, runId: number): string | null {
 export interface RunRoutesOptions {
   db: Db;
   runs: RunManager;
+  skills: SkillStore;
   /** Used when the user has not set a worktrees folder in Settings. */
   defaultWorktreesDir: string;
 }
 
 export async function runRoutes(
   app: FastifyInstance,
-  { db, runs, defaultWorktreesDir }: RunRoutesOptions,
+  { db, runs, skills, defaultWorktreesDir }: RunRoutesOptions,
 ): Promise<void> {
   /**
    * spec_approved → running: an `implement` run in the update's worktree. The repo's setup
@@ -127,7 +129,7 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings),
+        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {
@@ -207,7 +209,7 @@ export async function runRoutes(
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: SPEC_ALLOWED_TOOLS,
         disallowedTools: SPEC_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings),
+        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
       },
       onEnd: (reason, { lastText }) => {
         if (reason !== 'done') return null;
@@ -273,7 +275,7 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings),
+        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {

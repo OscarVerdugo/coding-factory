@@ -14,3 +14,5 @@ One file per decision: context, decision, consequences. To change a decision, ad
 | [0008](0008-automatic-permissions.md) | Automatic permissions use the CLI's auto mode | Accepted |
 | [0009](0009-setup-commands-without-a-shell.md) | Setup commands of new worktrees start without a shell | Accepted |
 | [0010](0010-one-lean-session-per-update.md) | One lean session per update: spec and code share it, and the code run writes the checklist | Accepted |
+| [0011](0011-project-skills-in-the-app.md) | Project skills are stored in the app and load as a plugin | Accepted |
+| [0012](0012-read-only-project-chat.md) | The project chat is read-only and suggests updates | Accepted |

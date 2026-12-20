@@ -44,6 +44,17 @@ export const Update = z.object({
 });
 export type Update = z.infer<typeof Update>;
 
+/** What an update shows in the project's list: the update plus figures from the app's logs. */
+export const UpdateListItem = Update.extend({
+  /** Sum of its runs, an estimate from the CLI. Null when no run reported a cost. */
+  costUsdEstimate: z.number().nullable(),
+  /** When the app recorded the merge. Null when not merged, or not recorded. */
+  mergedAt: z.string().nullable(),
+  /** What an agent is doing on it now: the kind of its active run. */
+  activeRun: z.enum(['spec', 'implement', 'fix', 'qa_gen']).nullable(),
+});
+export type UpdateListItem = z.infer<typeof UpdateListItem>;
+
 export const CreateUpdateRequest = z.object({
   title: z.string().trim().min(1).max(120),
   repoId: z.number().int().positive(),

@@ -23,6 +23,8 @@ describe('server app', () => {
       token: TOKEN,
       port: PORT,
       defaultWorktreesDir: join(tmpdir(), 'factory-test-unused-worktrees'),
+      skillsDir: join(tmpdir(), 'factory-test-unused-skills'),
+      claudeDir: join(tmpdir(), 'factory-test-unused-claude'),
       extraAllowedOrigins: ['http://localhost:4200'],
     });
   });

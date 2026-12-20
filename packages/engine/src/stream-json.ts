@@ -122,15 +122,18 @@ function sumModelUsage(value: unknown): Omit<RunEventUsage, 'type'> {
     costUsdEstimate: 0,
   };
   if (!isObject(value)) return total;
-  for (const model of Object.values(value)) {
+  let main: { name: string; costUsd: number } | null = null;
+  for (const [name, model] of Object.entries(value)) {
     if (!isObject(model)) continue;
+    const costUsd = num(model['costUSD']);
+    if (main === null || costUsd > main.costUsd) main = { name, costUsd };
     total.inputTokens += num(model['inputTokens']);
     total.outputTokens += num(model['outputTokens']);
     total.cacheRead += num(model['cacheReadInputTokens']);
     total.cacheWrite += num(model['cacheCreationInputTokens']);
-    total.costUsdEstimate += num(model['costUSD']);
+    total.costUsdEstimate += costUsd;
   }
-  return total;
+  return main === null ? total : { ...total, model: main.name };
 }
 type RunEventUsage = Extract<RunEvent, { type: 'usage' }>;
 

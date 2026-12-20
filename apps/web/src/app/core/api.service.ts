@@ -16,12 +16,23 @@ import type {
   UpdateMetrics,
   AddRepoRequest,
   ApiError,
+  AddSkillRequest,
+  Chat,
+  ChatDetail,
+  ChatTurn,
+  ProjectSkill,
+  SkillCandidates,
+  SkillContent,
+  StartChatRequest,
+  ToggleSkillRequest,
+  WriteSkillRequest,
   ClaudeCliStatus,
   CreateProjectRequest,
   CreateUpdateRequest,
   PatchUpdateRequest,
   Spec,
   Update,
+  UpdateListItem,
   FsListResponse,
   Project,
   ProjectDetail,
@@ -90,12 +101,100 @@ export class ApiService {
     return firstValueFrom(this.http.get<ClaudeCliStatus>('/api/system/claude'));
   }
 
-  listUpdates(projectId: number): Promise<Update[]> {
-    return firstValueFrom(this.http.get<Update[]>(`/api/projects/${projectId}/updates`));
+  listUpdates(projectId: number): Promise<UpdateListItem[]> {
+    return firstValueFrom(this.http.get<UpdateListItem[]>(`/api/projects/${projectId}/updates`));
   }
 
   createUpdate(projectId: number, body: CreateUpdateRequest): Promise<Update> {
     return firstValueFrom(this.http.post<Update>(`/api/projects/${projectId}/updates`, body));
+  }
+
+  listChats(projectId: number): Promise<Chat[]> {
+    return firstValueFrom(this.http.get<Chat[]>(`/api/projects/${projectId}/chats`));
+  }
+
+  getChat(id: number): Promise<ChatDetail> {
+    return firstValueFrom(this.http.get<ChatDetail>(`/api/chats/${id}`));
+  }
+
+  startChat(projectId: number, body: StartChatRequest): Promise<ChatDetail> {
+    return firstValueFrom(this.http.post<ChatDetail>(`/api/projects/${projectId}/chats`, body));
+  }
+
+  sendChatMessage(id: number, text: string): Promise<ChatTurn> {
+    return firstValueFrom(this.http.post<ChatTurn>(`/api/chats/${id}/messages`, { text }));
+  }
+
+  stopChat(id: number): Promise<void> {
+    return firstValueFrom(this.http.post<void>(`/api/chats/${id}/stop`, {}));
+  }
+
+  deleteChat(id: number): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`/api/chats/${id}`));
+  }
+
+  /** Creates the update that the agent suggested in a chat. */
+  createFromChat(id: number, turnId: number, index: number): Promise<Update> {
+    return firstValueFrom(
+      this.http.post<Update>(`/api/chats/${id}/turns/${turnId}/proposals/${index}`, {}),
+    );
+  }
+
+  listSkills(projectId: number): Promise<ProjectSkill[]> {
+    return firstValueFrom(this.http.get<ProjectSkill[]>(`/api/projects/${projectId}/skills`));
+  }
+
+  skillCandidates(projectId: number): Promise<SkillCandidates> {
+    return firstValueFrom(
+      this.http.get<SkillCandidates>(`/api/projects/${projectId}/skills/candidates`),
+    );
+  }
+
+  getSkillCandidate(skill: string): Promise<SkillContent> {
+    return firstValueFrom(
+      this.http.get<SkillContent>('/api/skills/candidate', { params: { skill } }),
+    );
+  }
+
+  /** Downloads Anthropic's public skills to this computer. */
+  refreshSkillCatalog(): Promise<void> {
+    return firstValueFrom(this.http.post<void>('/api/skills/catalog', {}));
+  }
+
+  addSkill(projectId: number, body: AddSkillRequest): Promise<ProjectSkill[]> {
+    return firstValueFrom(
+      this.http.post<ProjectSkill[]>(`/api/projects/${projectId}/skills/add`, body),
+    );
+  }
+
+  getSkill(projectId: number, name: string, repoId?: number): Promise<SkillContent> {
+    const params: Record<string, number> = repoId === undefined ? {} : { repoId };
+    return firstValueFrom(
+      this.http.get<SkillContent>(`/api/projects/${projectId}/skills/${encodeURIComponent(name)}`, {
+        params,
+      }),
+    );
+  }
+
+  writeSkill(projectId: number, name: string, body: WriteSkillRequest): Promise<ProjectSkill[]> {
+    return firstValueFrom(
+      this.http.put<ProjectSkill[]>(`/api/projects/${projectId}/skills/${name}`, body),
+    );
+  }
+
+  toggleSkill(projectId: number, name: string, body: ToggleSkillRequest): Promise<ProjectSkill[]> {
+    return firstValueFrom(
+      this.http.patch<ProjectSkill[]>(
+        `/api/projects/${projectId}/skills/${encodeURIComponent(name)}`,
+        body,
+      ),
+    );
+  }
+
+  removeSkill(projectId: number, name: string): Promise<ProjectSkill[]> {
+    return firstValueFrom(
+      this.http.delete<ProjectSkill[]>(`/api/projects/${projectId}/skills/${name}`),
+    );
   }
 
   getUpdate(id: number): Promise<Update> {

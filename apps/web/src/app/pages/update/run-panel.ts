@@ -1098,7 +1098,7 @@ export class RunPanel {
       if (!known) this.stateChanged.emit();
       return;
     }
-    if (message.runId !== this.selectedId()) return;
+    if (message.type !== 'run.event' || message.runId !== this.selectedId()) return;
     if (this.pending !== null) {
       this.pending.push(message);
       return;

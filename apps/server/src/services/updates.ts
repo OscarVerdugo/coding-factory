@@ -1,4 +1,4 @@
-import type { Spec, Update } from '@factory/shared';
+import type { CreateUpdateRequest, Risk, Spec, Update } from '@factory/shared';
 import { and, eq } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -49,6 +49,47 @@ export function findUpdate(
     .get();
   if (!row) throw new HttpError('not_found', `Update ${id} not found`);
   return row;
+}
+
+/** Creates an idea with the project's next key. Call it inside a transaction. */
+export function createUpdate(
+  tx: Pick<Db, 'select' | 'insert' | 'update'>,
+  userId: number,
+  projectId: number,
+  body: CreateUpdateRequest & { risk?: Risk | null },
+): { update: UpdateRow; repo: RepoRow } {
+  const project = tx
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+    .get();
+  if (!project) throw new HttpError('not_found', `Project ${projectId} not found`);
+  const repo = tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, body.repoId), eq(repos.projectId, projectId)))
+    .get();
+  if (!repo) throw new HttpError('bad_request', `Repo ${body.repoId} is not in this project`);
+
+  const number = project.nextNumber;
+  tx.update(projects)
+    .set({ nextNumber: number + 1 })
+    .where(eq(projects.id, projectId))
+    .run();
+  const update = tx
+    .insert(updates)
+    .values({
+      projectId,
+      repoId: repo.id,
+      number,
+      key: `${project.keyPrefix}-${number}`,
+      title: body.title,
+      notes: body.notes?.trim() ?? '',
+      risk: body.risk ?? null,
+    })
+    .returning()
+    .get();
+  return { update, repo };
 }
 
 export function setUpdate(

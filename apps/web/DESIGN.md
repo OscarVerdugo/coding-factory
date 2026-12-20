@@ -171,7 +171,7 @@ components:
 
 **Creative North Star: "The Graphite Console"**
 
-A dark-first working surface for one developer who keeps it open all day beside the editor. Graphite panels sit one tonal notch above the ground and divide on one-pixel seams; nothing floats except overlays. Color is never decoration: every accent is borrowed from syntax highlighting and carries exactly one kind of state, so a glance across the repo tiles answers "what needs me" before any text is read.
+A dark-first working surface for one developer who keeps it open all day beside the editor. Graphite panels sit one tonal notch above the ground and divide on one-pixel seams; nothing floats except overlays. Color is never decoration: every accent is borrowed from syntax highlighting and carries exactly one kind of state, so a glance at the project page answers "what needs me" before any text is read.
 
 Density is high but calm. Controls are 32px, dense rows are 13px, and machine values (keys, paths, branches, SHAs, counts) sit in Geist Mono with tabular figures so columns of numbers line up without effort. Light theme exists as a full token remap, but dark is the design's home and the default.
 
@@ -202,7 +202,7 @@ A graphite ramp of six surface steps plus five syntax accents, each with a trans
 
 ### Neutral
 - **Graphite Ground** (`graphite-ground`): page background.
-- **Graphite Panel** (`graphite-panel`): sidebar, panels, repo tiles.
+- **Graphite Panel** (`graphite-panel`): sidebar, panels.
 - **Graphite Elevated** (`graphite-elevated`): secondary buttons, dialogs, toasts, empty-state icon tiles.
 - **Graphite Hover / Active** (`graphite-hover`, `graphite-active`): row and nav hover; active nav item and pressed segmented option.
 - **Graphite Inset** (`graphite-inset`): inputs, the confirm target box, segmented-control track. Never action bars or footers. Inset is the one step darker than ground.
@@ -241,7 +241,7 @@ The light theme remaps every token (ground `#f6f8fa`, panel `#ffffff`, seam `#d8
 
 App shell is a two-column grid: a 232px sticky sidebar and a fluid main column. Every page opens with a sticky 56px page bar (breadcrumb, title, actions pushed right; translucent ground with 8px backdrop blur) and puts content in a page body: a grid with 24px gaps, 24px padding, max 90rem wide. Settings narrows to 52rem.
 
-Spacing runs on 4px steps (4 to 48px). Panel bodies pad 16px; panel headers are at least 44px tall with 8px/16px padding. Repo tiles fill an auto-fit grid of `minmax(min(19rem, 100%), 1fr)` with no gap; tiles divide with their own right and bottom borders.
+Spacing runs on 4px steps (4 to 48px). Panel bodies pad 16px; panel headers are at least 44px tall with 8px/16px padding. Lists are rows divided by 1px seams, one line each; the details open on demand.
 
 Responsive behavior:
 - Under 60rem the sidebar collapses to a 56px icon rail (brand name, section labels, nav labels and footer text hide; project keys remain). Users can also collapse it by hand; that choice is stored in `factory.sidebar-collapsed`.
@@ -272,7 +272,7 @@ Quiet, compact, one obvious primary.
 - **Shape:** 6px radius, 32px tall (28px small), 12px horizontal padding, 13px/500 label, icon and label 8px apart.
 - **Primary:** filled keyword blue, white 600 label. One per view, the main forward action.
 - **Secondary (default):** elevated graphite with a strong seam outline.
-- **Ghost:** transparent, muted text; used for icon-only toolbar actions (sidebar toggle, rename, tile remove). Icon-only buttons are square and always carry an `aria-label`.
+- **Ghost:** transparent, muted text; used for icon-only toolbar actions (sidebar toggle, rename, row remove). Icon-only buttons are square and always carry an `aria-label`.
 - **Danger:** outlined in red at 55% with red text at rest; fills solid strong red with white text only on hover or keyboard focus. Ghost remove icons follow the same idea: red text on a soft red fill only on hover or focus.
 - **Loading:** a spinning Lucide loader before the label, `aria-busy`. Disabled is 50% opacity.
 
@@ -290,8 +290,17 @@ A 22px outlined mono badge (11px, 600, 0.04em tracking), minimum 36px wide, for 
 - **Border:** 1px seam; header and footer separated by seams. The danger zone panel tints its border toward red (30%).
 - **Internal Padding:** 16px body; header 8px/16px with title label, a mono count, and actions right.
 
-### Repo Tile (signature)
-A seam-divided cell, not a card: muted git-folder icon, repo name, state chip, ghost remove. Below, the path in subtle mono truncated from the start, the branch in mono (with "base x" when off base), then a key-value list (Staged, Modified, Untracked, Conflicts, Remote) with sans labels left and mono tabular values right. Zero values drop to subtle; a nonzero conflict count turns bold red.
+### Project page (signature)
+The page answers "what now". **Now** shows one update: key, title, the stages as a stepper (done stages with a check, the current one in blue) and one primary button with the next step. **Next** and **Done** are one-line rows: key, title, then cost and date in subtle mono at the right. Done shows 5. Repos are rows too: git-folder icon, name, branch in mono, counts, state chip, a chevron for the details.
+
+### Tabs
+Ghost small buttons with `role="tab"` inside `.tabs`, seam below; the open one has the active background. Arrow keys move between them. The project page keeps the tab in the URL.
+
+### Conversation
+One column of 50rem inside a panel with its own scroll. The user's message is a block at the right on the hover background; the agent's answer is plain markdown without a bubble. Tool calls fold under "N steps". Suggested updates are seam-divided rows with their button at the right. Cost closes each answer in subtle mono.
+
+### Switch
+`role="switch"`, 36 by 20px, blue when on. Only for settings that apply at once; it never replaces a button that starts work.
 
 ### Inputs / Fields
 - **Style:** inset graphite, strong seam, 6px radius, 32px tall, 13px text. A mono variant (12px) for paths and keys.

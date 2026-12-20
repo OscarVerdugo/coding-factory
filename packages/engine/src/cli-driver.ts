@@ -91,6 +91,18 @@ export function buildCliArgs(input: StartRunInput, resumeSessionId?: string): st
     args.push('--strict-mcp-config', '--setting-sources', 'project,local');
   }
   if (input.disableSkills === true) args.push('--disable-slash-commands');
+  else if (input.repoConfigOnly === true) {
+    // The CLI brings about 20 skills of its own, whose descriptions cost tokens in every run.
+    const off = Object.fromEntries((input.skillsOff ?? []).map((name) => [name, 'off']));
+    args.push(
+      '--settings',
+      JSON.stringify({
+        disableBundledSkills: true,
+        ...(Object.keys(off).length > 0 ? { skillOverrides: off } : {}),
+      }),
+    );
+  }
+  if (input.pluginDir !== undefined) args.push('--plugin-dir', input.pluginDir);
   if (input.tools !== undefined) args.push('--tools', input.tools.join(','));
   if (resumeSessionId !== undefined) args.push('--resume', resumeSessionId);
   if (input.model !== undefined) args.push('--model', input.model);

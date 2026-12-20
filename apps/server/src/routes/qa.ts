@@ -28,6 +28,7 @@ import {
   qaGenPrompt,
 } from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
+import type { SkillStore } from '../skills/skill-store';
 import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
 import {
   addQaItems,
@@ -119,6 +120,7 @@ function generationProblem(runs: RunManager, updateId: number): string | null {
 export async function startQaGen(
   db: Db,
   runs: RunManager,
+  skills: SkillStore,
   userId: number,
   { update, repo }: Found,
 ): Promise<Run> {
@@ -152,7 +154,7 @@ export async function startQaGen(
       allowedTools: QA_ALLOWED_TOOLS,
       disallowedTools: QA_DISALLOWED_TOOLS,
       jsonSchema: QA_JSON_SCHEMA,
-      ...readOnlyProfile(worktree, settings),
+      ...readOnlyProfile(worktree, settings, skills.setup(update.projectId, repo.id)),
     },
     onEnd: (reason, { lastText }) => {
       // However the run ends, clients reload the update: the checklist is no longer generating.
@@ -187,10 +189,14 @@ export function parseQaOutput(text: string | null): QaGenOutput | null {
 export interface QaRoutesOptions {
   db: Db;
   runs: RunManager;
+  skills: SkillStore;
 }
 
 /** The manual QA checklist and its merge gate (design-v0.1 §5, §7). */
-export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptions): Promise<void> {
+export async function qaRoutes(
+  app: FastifyInstance,
+  { db, runs, skills }: QaRoutesOptions,
+): Promise<void> {
   function load(params: unknown) {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, params);
@@ -320,7 +326,7 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
     if (found.update.worktreePath === null || !existsSync(found.update.worktreePath)) {
       throw new HttpError('conflict', `${found.update.key} has no worktree.`);
     }
-    const run = await startQaGen(db, runs, found.owner.id, found);
+    const run = await startQaGen(db, runs, skills, found.owner.id, found);
     clearQa(db, found.id);
     const row = setUpdate(db, found.id, { state: 'qa' });
     audit(db, found.owner.id, 'run.start', `update:${found.id}`, { runId: run.id, kind: run.kind });
@@ -363,7 +369,7 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings),
+        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {

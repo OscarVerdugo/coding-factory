@@ -11,7 +11,7 @@ Done for v0.1 means:
 - The remaining v0.1 milestones are built through the app itself (dogfooding, §9 M7).
 
 ### Non-goals for v0.1
-- Rules module, agent catalog, pipelines, skills library and orchestrator chat. Those are v0.2. In v0.1 the repo's own `CLAUDE.md` and `.claude/` files are used as they are.
+- Rules module, agent catalog, pipelines and an orchestrator chat with tools. Those are v0.2. In v0.1 the repo's own `CLAUDE.md` and `.claude/` files are used as they are. Project skills (ADR 0011) and a read-only chat (ADR 0012) were added to v0.1 on 2026-12-20.
 - Parallel runs (v0.3). The data model allows it, but the UI runs one update per repo at a time.
 - GitHub PRs, checks and reviews (v0.2). v0.1 pushes branches and merges locally.
 - Multi-user, hosting, Agent SDK driver.
@@ -26,18 +26,20 @@ Done for v0.1 means:
 | **Spec** | Markdown in the repo at `specs/<KEY>.md`: goal, acceptance criteria, out of scope, risk. Versioned with the code |
 | **Run** | One agent session working on an update (implement, fix after review, etc.). An update can have several runs |
 | **Run event** | A normalized event from the driver: message, tool call, tool result, permission request, cost, end |
+| **Chat** | A read-only conversation with the agent about a repo. It can suggest updates; the user creates them |
+| **Skill** | Instructions the agent loads only when the task needs them. From the repo, or added to the project in the app |
 | **QA item** | One manual check for the author, generated from spec + diff, ticked in the UI |
 
 ## 3. Architecture
 
 ```
 ┌──────────────────────── Angular (apps/web) ────────────────────────┐
-│ Projects · Board · Update (spec | run live | diff | QA | git)       │
+│ Projects · Project (updates | chat | skills) · Update               │
 └──────────────┬──────────────────────────────────┬──────────────────┘
           REST (commands)                    WebSocket (live events)
 ┌──────────────┴──────────────────────────────────┴──────────────────┐
 │ Fastify (apps/server), bound to 127.0.0.1, token auth              │
-│  ├── modules: projects, repos, updates, runs, qa, git              │
+│  ├── modules: projects, updates, runs, qa, git, chats, skills      │
 │  ├── engine (packages/engine): AgentDriver ← CliDriver | Fake      │
 │  ├── git service: git CLI through execFile                         │
 │  ├── permission bridge: --permission-prompt-tool stdio (ADR 0006) │
@@ -128,7 +130,9 @@ claude -p
   --permission-prompts host --permission-prompt-tool stdio   (implement runs: the user answers, §4.3)
   --permission-prompts none                       (spec and qa_gen runs: anything that would prompt is denied)
   --strict-mcp-config --setting-sources project,local   (only the repo's configuration, ADR 0010)
-  [--disable-slash-commands]                      (when the repo has no skills or commands)
+  [--disable-slash-commands]                      (when there are no active skills or commands)
+  [--plugin-dir <folder>]                         (the project's active skills, ADR 0011)
+  [--settings <json>]                             (no bundled skills; the repo's skills that are switched off)
   --tools <name>,<name>,...
   --allowedTools <rule> <rule> ...                (one argv element per rule)
   --disallowedTools <rule> <rule> ...
@@ -231,21 +235,28 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 | `run_events` | id, run_id, seq, type, payload (json), raw (json) |
 | `permission_grants` | id, update_id, rule (exact allow rule from "always for this update"; decisions themselves are run events and `audit_log` entries) |
 | `qa_items` | id, update_id, title, steps (json), expected, source, risk, status, note |
+| `chats` | id, project_id, repo_id, title, session_id |
+| `chat_turns` | id, chat_id, prompt, answer, steps (json), proposals (json, with the created update), status, model, cost_usd_estimate, new tokens |
 | `audit_log` | id, user_id, actor (`user` or run id), action, target, details (json) |
+
+The skills added to a project are files in the data folder (`skills/`), not rows.
 
 Metrics for v0.3 come from these tables; nothing extra is needed to start measuring.
 
 ## 9. Screens
 
 1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added.
-2. **Project:** repo cards (branch, dirty files, ahead/behind, setup command) and the updates board, one column per state.
+2. **Project:** three tabs. Oscar works on one update at a time, so the page answers "what now", not "what is in each state" (2026-12-20).
+   - **Updates:** Now (the update in progress, its stage and one button for the next step), Next (other open ones and ideas), Done (the last 5 merged with cost and date, the rest on demand, discarded behind a toggle), a box to ask the agent, the repos in one line each (details and setup command on demand) and the danger zone.
+   - **Chat:** conversations with the agent, live, with the files it read, the cost of each message and cards to create the updates it suggests.
+   - **Skills:** the project's skills with a switch, New skill, and a search with suggestions for what the project uses. `+` opens the skill to read it before adding it.
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
    - **Spec:** markdown editor and preview, "Draft with agent", the agent's questions and a box to answer them, Approve.
    - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, the setup command with its live output, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
-   - **Metrics:** total time from the start of the spec to the merge, agent time, fix runs, QA checks (now, and failed at least once), and runs, cost, new tokens, points of the 5-hour limit, turns and agent time by run kind. Read from `runs`, `run_events`, `qa_items` and `audit_log`; a figure the logs do not have shows why, never 0. In every state but `idea`.
+   - **Metrics:** total time from the start of the spec to the merge, agent time, fix runs, QA checks (now, and failed at least once), and runs, cost, new tokens, points of the 5-hour limit, turns and agent time by run kind, and the skills the agent used. Read from `runs`, `run_events`, `qa_items` and `audit_log`; a figure the logs do not have shows why, never 0. In every state but `idea`.
 4. **Settings:** allowed roots, worktrees folder, default model, agent permissions (ask or automatic), detected `claude` version and login status (`claude auth status`, read-only).
 
 ## 10. API (first cut)
@@ -280,10 +291,19 @@ POST            /updates/:id/qa/items
 PUT/DELETE      /updates/:id/qa/items/:itemId
 POST            /updates/:id/qa/items/:itemId/result   { status: pending|passed|failed, note }
 GET             /updates/:id/metrics   (time, runs by kind and QA; a missing figure is null with its reason)
+GET/POST        /projects/:id/chats   ({ repoId, text } starts one)
+GET/DELETE      /chats/:id
+POST            /chats/:id/messages { text } | /chats/:id/stop
+POST            /chats/:id/turns/:turnId/proposals/:index   (creates the suggested update)
+GET             /projects/:id/skills | /projects/:id/skills/candidates   (stack and what can be added)
+POST            /projects/:id/skills/add { id, hash }   (the hash of what the user read)
+GET/PUT/PATCH/DELETE /projects/:id/skills/:name   (read, write one's own with { create }, switch { enabled, repoId }, remove)
+GET             /skills/candidate?skill=   (everything a skill brings, before adding it)
+POST            /skills/catalog   (downloads Anthropic's public skills)
 GET             /settings  PATCH /settings
 ```
 
-WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` (and `unsubscribe`). The server sends `run.event` (a `RunEvent` with its `seq`; `null` for streaming deltas and setup output, which are not stored) and `run.changed` (the run row). The client loads stored events over REST and merges live ones by `seq`. Topic `repo:<id>` for repo status comes later.
+WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` (and `unsubscribe`). The server sends `run.event` (a `RunEvent` with its `seq`; `null` for streaming deltas and setup output, which are not stored) and `run.changed` (the run row). The client loads stored events over REST and merges live ones by `seq`. Topic `project:<id>` sends `project.changed` when a run starts or ends. Topic `chat:<id>` sends `chat.turn` (the whole turn) and `chat.delta` (text being written).
 
 ## 11. Security (local, single user)
 
@@ -293,6 +313,7 @@ WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` 
 - Child processes only through `execFile`/`spawn` with argument arrays.
 - A repo's setup command runs on the user's machine with the user's rights, and is trusted like the repo: `npm ci` also runs its install scripts. Only the user can set it, from the project page; it is never read from repo files. It is one program name plus plain arguments, checked when saved and again when run. The program is looked up only in absolute `PATH` folders outside the worktree and started by absolute path, never through a shell (ADR 0009). Changes and results go to `audit_log`.
 - Every repo path is resolved with `realpath` and must be inside an allowed root. Worktrees live in the app data folder.
+- A skill is trusted like the repo. The user reads it before adding it, the server checks that it did not change since, and one with links inside is refused. Its `allowed-tools` are shown as a warning; deny rules win over them (ADR 0011). The skills of a repo are read only if they are inside the allowed roots.
 - The app never reads Claude credential files and never passes tokens to the agent.
 - Secrets: `.env*` files are denied to agents via repo settings (seed template). Logs redact values that look like keys.
 - Every human action and every permission decision goes to `audit_log`.
@@ -301,7 +322,7 @@ WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` 
 
 - `packages/engine`: CliDriver event mapping tested against recorded stream-json fixtures. FakeDriver replays fixtures for the rest of the app.
 - `apps/server`: Vitest + Fastify inject; git service tested against temporary repos created in the test.
-- `apps/web`: component tests for the board, run view and QA; one end-to-end flow with FakeDriver (idea to merged).
+- `apps/web`: component tests for the project page, chat, skills, run view and QA; one end-to-end flow with FakeDriver (idea to merged).
 - No test needs network or a Claude login.
 
 ## 13. Milestones

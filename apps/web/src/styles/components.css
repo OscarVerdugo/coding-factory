@@ -600,3 +600,20 @@ select.input {
   background: var(--bg-active);
   color: var(--text);
 }
+
+/* Tabs of a page: ghost small buttons with role="tab" inside .tabs. */
+.tabs {
+  display: flex;
+  /* Six tabs do not fit on a narrow screen. */
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--space-1);
+}
+.btn.tab {
+  color: var(--text-muted);
+}
+.btn.tab--active {
+  background: var(--bg-active);
+  color: var(--text);
+}

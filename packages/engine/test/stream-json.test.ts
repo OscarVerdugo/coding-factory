@@ -148,6 +148,20 @@ describe('stream-json mapping (recorded fixtures)', () => {
     expect(turnEndReason({ ...interrupted!, terminalReason: null }, false)).toBe('error');
   });
 
+  it('names the model that did the work, not the one announced at the start', () => {
+    const raw = loadFixture('text-only')
+      .map(parseLine)
+      .find((line) => line?.['type'] === 'result')!;
+    raw['model_usage_since_last_result'] = {
+      'claude-haiku-5-5': { costUSD: 0.25 },
+      'claude-sonnet-5-5': { costUSD: 0.5 },
+    };
+    expect(mapCliEvent(raw).events.find((e) => e.type === 'usage')).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      costUsdEstimate: 0.75,
+    });
+  });
+
   it('usage-limit: the limit is an error, although the CLI calls the result a success', () => {
     expect(mapAll('usage-limit').filter((e) => e.type === 'limit')).toEqual([
       {

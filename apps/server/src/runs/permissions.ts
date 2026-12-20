@@ -66,6 +66,18 @@ export const SPEC_DISALLOWED_TOOLS: readonly string[] = [
   ...RUN_DISALLOWED_TOOLS,
 ];
 
+/**
+ * A chat works in the user's main checkout, so it has no shell and no subagents: even
+ * `git diff --output=file` writes. Denied by name too, whatever a skill or the repo allows.
+ */
+export const CHAT_DISALLOWED_TOOLS: readonly string[] = [
+  'Bash',
+  'Edit',
+  'Write',
+  'NotebookEdit',
+  'Agent',
+];
+
 /** A `qa_gen` run has its own session, in plan mode; its answer is the structured output. */
 export const QA_ALLOWED_TOOLS = SPEC_ALLOWED_TOOLS;
 export const QA_DISALLOWED_TOOLS: readonly string[] = ['Edit', 'Write', ...RUN_DISALLOWED_TOOLS];

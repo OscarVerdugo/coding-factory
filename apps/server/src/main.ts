@@ -1,4 +1,4 @@
-import { userInfo } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { TESTED_CLAUDE_VERSION } from '@factory/engine';
 import { buildApp } from './app';
@@ -16,6 +16,8 @@ const app = await buildApp({
   token,
   port: config.port,
   defaultWorktreesDir: join(config.dataDir, 'worktrees'),
+  skillsDir: join(config.dataDir, 'skills'),
+  claudeDir: process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'),
   extraAllowedOrigins: config.extraAllowedOrigins,
   webDistDir: config.webDistDir,
   logger: { level: process.env['LOG_LEVEL'] ?? 'info' },
