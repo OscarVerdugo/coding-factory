@@ -18,6 +18,7 @@ import { systemRoutes } from './routes/system';
 import { updateRoutes } from './routes/updates';
 import { TopicHub } from './runs/hub';
 import { RunManager } from './runs/run-manager';
+import { recoverMerges } from './services/merge-recovery';
 
 export interface BuildAppOptions {
   db: Db;
@@ -81,8 +82,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         .run();
     }
   }
+  const { cleanup } = await recoverMerges(options.db);
   app.addHook('onClose', async () => {
     await runs.stopAll();
+    await cleanup;
   });
 
   await app.register(fastifyWebsocket);

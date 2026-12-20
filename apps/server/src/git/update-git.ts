@@ -46,6 +46,22 @@ export async function listCommits(cwd: string, range: string): Promise<BranchCom
     });
 }
 
+/** The merge commit of `baseBranch` that merged the current tip of `branch`, or null. */
+export async function findMergeCommit(
+  repo: string,
+  baseBranch: string,
+  branch: string,
+): Promise<string | null> {
+  const tip = await revParse(repo, ref(branch));
+  const range = `${tip}..${ref(baseBranch)}`;
+  const output = await runGit(repo, ['log', '--merges', '--format=%H %P', range, '--']);
+  for (const line of output.split('\n')) {
+    const [sha, , merged] = line.trim().split(' ');
+    if (sha !== undefined && merged === tip) return sha;
+  }
+  return null;
+}
+
 export async function countCommits(cwd: string, range: string): Promise<number> {
   return Number((await runGit(cwd, ['rev-list', '--count', range, '--'])).trim());
 }

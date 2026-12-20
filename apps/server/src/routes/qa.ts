@@ -21,7 +21,7 @@ import {
 } from '../runs/permissions';
 import { QA_SYSTEM_PROMPT, RUN_SYSTEM_PROMPT, qaFixPrompt, qaGenPrompt } from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
-import { audit, getOwner, getSettings } from '../services/owner';
+import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
 import {
   addQaItems,
   clearQa,
@@ -303,7 +303,7 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
           failed,
           spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
         ),
-        permissionMode: 'acceptEdits',
+        permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,

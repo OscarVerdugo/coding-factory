@@ -4,6 +4,7 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import type { GitSummary, Update } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
 import { ConfirmService } from '../../ui/confirm';
+import { ToastService } from '../../ui/toast';
 import { MergePanel } from './merge-panel';
 
 const READY: Update = {
@@ -146,6 +147,35 @@ describe('MergePanel', () => {
     await open({ ...READY, state }, { ...GIT, ...git });
     await until(() => expect(text(el)).toContain(reason));
     expect(button(el, 'Merge into main')!.disabled).toBe(true);
+  });
+
+  it('finds out what happened when the server restarts during the merge', async () => {
+    const away = { status: 502, statusText: 'Bad Gateway' };
+    await open(READY, GIT);
+    await until(() => expect(button(el, 'Merge into main')?.disabled).toBe(false));
+    button(el, 'Merge into main')!.click();
+    (await nextRequest(http, '/api/updates/5/merge')).flush('', away);
+    const first = await nextRequest(http, '/api/updates/5');
+    await until(() => expect(text(el)).toContain('The server restarted'));
+    first.flush('', away);
+    (await nextRequest(http, '/api/updates/5')).flush({ ...READY, state: 'merged' });
+    await until(() => expect(changed).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks to try again when the restarted server has no merge', async () => {
+    const error = vi.spyOn(TestBed.inject(ToastService), 'error');
+    await open(READY, GIT);
+    await until(() => expect(button(el, 'Merge into main')?.disabled).toBe(false));
+    button(el, 'Merge into main')!.click();
+    (await nextRequest(http, '/api/updates/5/merge')).flush('', {
+      status: 502,
+      statusText: 'Bad Gateway',
+    });
+    (await nextRequest(http, '/api/updates/5')).flush(READY);
+    (await nextRequest(http, '/api/updates/5/git')).flush(GIT);
+    expect(error).toHaveBeenCalledWith('Could not merge', expect.stringContaining('Try again'));
+    await until(() => expect(button(el, 'Merge into main')!.disabled).toBe(false));
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it('reads the state again when the merge fails', async () => {

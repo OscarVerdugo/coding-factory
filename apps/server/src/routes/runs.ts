@@ -25,7 +25,7 @@ import {
   specDraftPrompt,
 } from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
-import { audit, getOwner, getSettings } from '../services/owner';
+import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
 import { sha256 } from '../services/specs';
 import {
   findUpdate,
@@ -91,7 +91,7 @@ export async function runRoutes(
       input: {
         cwd: update.worktreePath!,
         prompt: implementPrompt(update.key, update.specPath!, spec.content),
-        permissionMode: 'acceptEdits',
+        permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         // Exact rules the user allowed always for this update, in an earlier run.
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
@@ -206,7 +206,7 @@ export async function runRoutes(
           comment,
           spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
         ),
-        permissionMode: 'acceptEdits',
+        permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,

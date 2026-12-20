@@ -12,7 +12,7 @@ import { ConnectionService } from './core/connection.service';
 
 const ME: MeResponse = {
   user: { id: 1, name: 'oscar' },
-  settings: { allowedRoots: [], worktreesDir: null, defaultModel: null },
+  settings: { allowedRoots: [], worktreesDir: null, defaultModel: null, autoPermissions: false },
 };
 
 function fakeLocation(href: string): Location {

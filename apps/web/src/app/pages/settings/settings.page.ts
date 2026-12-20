@@ -24,6 +24,11 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
   { mode: 'system', label: 'System' },
 ];
 
+const PERMISSION_MODES = [
+  { auto: false, label: 'Ask me' },
+  { auto: true, label: 'Automatic' },
+];
+
 @Component({
   selector: 'app-settings-page',
   imports: [
@@ -161,6 +166,41 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
         </div>
       </section>
 
+      <section class="panel" aria-labelledby="permissions-title">
+        <div class="panel__header">
+          <h2 class="panel__title" id="permissions-title">Agent permissions</h2>
+        </div>
+        <div class="panel__body permissions">
+          <div class="appearance">
+            <span class="muted" id="permissions-label">When the agent needs approval</span>
+            <div class="segmented" role="group" aria-labelledby="permissions-label">
+              @for (p of permissionModes; track p.auto) {
+                <button
+                  type="button"
+                  class="segmented__item"
+                  [attr.aria-pressed]="autoPermissions() === p.auto"
+                  [disabled]="savingPermissions()"
+                  (click)="setAutoPermissions(p.auto)"
+                >
+                  {{ p.label }}
+                </button>
+              }
+            </div>
+          </div>
+          <p class="muted" role="status">
+            @if (autoPermissions()) {
+              Claude Code's auto mode checks each action and blocks the ones it finds risky. It may
+              still ask you now and then, and it can make mistakes: use it with repos you trust.
+            } @else {
+              The run waits for you when the agent wants a command outside the allowed list.
+            }
+          </p>
+          <p class="subtle">
+            Applies to the next run. Pushing and merging stay with you, whatever you choose here.
+          </p>
+        </div>
+      </section>
+
       <section class="panel" aria-labelledby="appearance-title">
         <div class="panel__header">
           <h2 class="panel__title" id="appearance-title">Appearance</h2>
@@ -245,6 +285,11 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
       gap: var(--space-3);
       max-width: 24rem;
     }
+    .permissions {
+      display: grid;
+      gap: var(--space-3);
+      font-size: var(--text-sm);
+    }
     .appearance {
       display: flex;
       flex-wrap: wrap;
@@ -262,16 +307,22 @@ export class SettingsPage implements OnInit {
   private readonly toast = inject(ToastService);
   protected readonly theme = inject(ThemeService);
   protected readonly themes = THEMES;
+  protected readonly permissionModes = PERMISSION_MODES;
 
   protected readonly roots = signal<string[]>([]);
   protected readonly newRoot = signal('');
   protected readonly rootsError = signal<string | null>(null);
   protected readonly busy = signal(false);
+  protected readonly autoPermissions = signal(false);
+  protected readonly savingPermissions = signal(false);
   protected readonly claude = signal<ClaudeCliStatus | null>(null);
 
   ngOnInit(): void {
     const state = this.connection.state();
-    if (state.kind === 'connected') this.roots.set(state.me.settings.allowedRoots);
+    if (state.kind === 'connected') {
+      this.roots.set(state.me.settings.allowedRoots);
+      this.autoPermissions.set(state.me.settings.autoPermissions);
+    }
     void this.api.claudeStatus().then(
       (status) => this.claude.set(status),
       () =>
@@ -309,6 +360,20 @@ export class SettingsPage implements OnInit {
     } else {
       this.toast.error('Could not remove the folder', this.rootsError() ?? undefined);
       this.rootsError.set(null);
+    }
+  }
+
+  protected async setAutoPermissions(autoPermissions: boolean): Promise<void> {
+    if (autoPermissions === this.autoPermissions()) return;
+    this.savingPermissions.set(true);
+    try {
+      const settings = await this.api.updateSettings({ autoPermissions });
+      this.autoPermissions.set(settings.autoPermissions);
+      this.connection.updateSettings(settings);
+    } catch (error) {
+      this.toast.error('Could not save the setting', errorMessage(error));
+    } finally {
+      this.savingPermissions.set(false);
     }
   }
 

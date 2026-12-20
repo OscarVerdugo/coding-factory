@@ -72,7 +72,7 @@ export interface AgentDriver {
 export interface StartRunInput {
   cwd: string;                 // the update's worktree
   prompt: string;              // first user message, built from the spec and the run kind
-  permissionMode: "acceptEdits" | "plan";
+  permissionMode: "acceptEdits" | "auto" | "plan";
   model?: string;              // undefined = user's Claude Code default
   maxBudgetUsd?: number;
   appendSystemPrompt?: string; // app-level instructions for this run kind
@@ -117,7 +117,7 @@ Command, built as an argument array (never a shell string). The prompt goes thro
 claude -p
   --output-format stream-json --input-format stream-json --verbose
   --include-partial-messages
-  --permission-mode <acceptEdits|plan>
+  --permission-mode <acceptEdits|auto|plan>      (auto: the "Automatic" setting, ADR 0008)
   --permission-prompts host --permission-prompt-tool stdio   (implement runs: the user answers, §4.3)
   --permission-prompts none                       (spec runs: anything that would prompt is denied)
   --allowedTools <rule> <rule> ...                (one argv element per rule)
@@ -146,6 +146,8 @@ When the agent needs approval (a command not on the allow list, for example), th
 4. Nobody answers in 10 minutes: denied, with a message to the agent (`by: timeout`). An interrupt cancels a pending request: the CLI sends `control_cancel_request` and ends the turn with `aborted_tools` (`by: cancelled`).
 5. "Always" stores the exact rule in `permission_grants`: `Bash(<command>)` for Bash, never a prefix; for other tools the CLI's suggestion when it has no wildcard. Later runs of the update get the grants as `--allowedTools`.
 
+With **Agent permissions** set to "Automatic" in Settings, `implement` and `fix` runs use the CLI's auto mode, which checks each action instead of asking; what it does not decide still comes through this bridge ([ADR 0008](decisions/0008-automatic-permissions.md)).
+
 Hard limits from ADR 0004 do not depend on this prompt. They live in `.claude/settings.json` deny rules and a `PreToolUse` hook in the repo.
 
 ## 5. Update lifecycle
@@ -172,7 +174,7 @@ any state ──▶ discarded (branch kept)
 | qa → running | User fails one or more items with a note, then clicks "Send failures to the agent" | One run of kind `fix` with every failed item and its note. It resumes the last session that wrote code (`implement` or `fix`). When it ends, however it ends, the update is back in in_review |
 | qa → ready_to_merge | Last item passed, or "Finish QA" on an empty checklist | Failing, resetting or adding an item takes the update back to qa |
 | qa, ready_to_merge → qa | The code changed after approval (e.g. a commit made outside the app) and the user clicks "Approve code" again | Merge and QA results are refused until then. Every item goes back to pending |
-| ready_to_merge → merged | User clicks Merge, confirms | Merge commit into the base branch, in its clean checkout or without a working tree ([ADR 0007](decisions/0007-merge-into-the-base-branch.md)); conflicts change nothing. Worktree removed, branch kept. Pushing the base branch is a separate button |
+| ready_to_merge → merged | User clicks Merge, confirms | Merge commit into the base branch, in its clean checkout or without a working tree ([ADR 0007](decisions/0007-merge-into-the-base-branch.md)); conflicts change nothing. Worktree removed, branch kept. Pushing the base branch is a separate button. If the server stops halfway (in watch mode, merging its own code restarts it), the next start records the merge and finishes the cleanup |
 
 Commits: the agent commits on its branch during the run, following the repo's `CLAUDE.md`. The user can also commit from the UI (stage files, edit the message the agent proposed).
 
@@ -209,7 +211,7 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 | Table | Key columns |
 |---|---|
 | `users` | id, name |
-| `settings` | user_id, allowed_roots (json), default_model, worktrees_dir |
+| `settings` | user_id, allowed_roots (json), default_model, worktrees_dir, auto_permissions |
 | `projects` | id, user_id, name, key_prefix (unique per user), next_number |
 | `repos` | id, project_id, path, base_branch, name |
 | `updates` | id, project_id, repo_id, key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
@@ -231,7 +233,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
-4. **Settings:** allowed roots, worktrees folder, default model, detected `claude` version and login status (`claude auth status`, read-only).
+4. **Settings:** allowed roots, worktrees folder, default model, agent permissions (ask or automatic), detected `claude` version and login status (`claude auth status`, read-only).
 
 ## 10. API (first cut)
 

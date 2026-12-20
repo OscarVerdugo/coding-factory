@@ -11,8 +11,9 @@ export type RunKind = z.infer<typeof RunKind>;
 /**
  * Permission modes the app passes to the CLI. What would prompt goes to the user through
  * the permission bridge (`implement` runs) or is denied automatically (`spec` runs).
+ * In `auto` the CLI's own check reviews each action instead of asking (ADR 0008).
  */
-export const RunPermissionMode = z.enum(['acceptEdits', 'plan']);
+export const RunPermissionMode = z.enum(['acceptEdits', 'auto', 'plan']);
 export type RunPermissionMode = z.infer<typeof RunPermissionMode>;
 
 /**

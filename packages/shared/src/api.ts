@@ -25,6 +25,8 @@ export const Settings = z.object({
   allowedRoots: z.array(z.string()),
   worktreesDir: z.string().nullable(),
   defaultModel: z.string().nullable(),
+  /** Runs that write code use Claude Code's auto mode instead of asking the user (ADR 0008). */
+  autoPermissions: z.boolean(),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -34,6 +36,7 @@ export const UpdateSettingsRequest = z
     allowedRoots: z.array(z.string().min(1)).max(50),
     worktreesDir: z.string().min(1).nullable(),
     defaultModel: z.string().min(1).nullable(),
+    autoPermissions: z.boolean(),
   })
   .partial();
 export type UpdateSettingsRequest = z.infer<typeof UpdateSettingsRequest>;

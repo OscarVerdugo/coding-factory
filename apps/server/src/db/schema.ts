@@ -33,6 +33,8 @@ export const settings = sqliteTable('settings', {
   allowedRoots: text('allowed_roots', { mode: 'json' }).$type<string[]>().notNull().default([]),
   worktreesDir: text('worktrees_dir'),
   defaultModel: text('default_model'),
+  /** ADR 0008. Off: the agent asks the user, as before. */
+  autoPermissions: integer('auto_permissions', { mode: 'boolean' }).notNull().default(false),
   ...timestamps,
 });
 
