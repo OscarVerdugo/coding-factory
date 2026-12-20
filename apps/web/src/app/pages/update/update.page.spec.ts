@@ -162,12 +162,16 @@ describe('UpdatePage', () => {
 
     const approve = await nextRequest(http, '/api/updates/5/spec/approve');
     expect(approve.request.body).toEqual({ hash: 'b'.repeat(64) });
-    approve.flush({ ...DRAFT, state: 'spec_approved' });
+    const risk = () => el.querySelector<HTMLSelectElement>('#update-risk')!;
+    expect(risk().selectedOptions[0]?.textContent?.trim()).toBe('Not set');
+    approve.flush({ ...DRAFT, state: 'spec_approved', risk: 'medium' });
 
     await vi.waitFor(() => {
       fixture.detectChanges();
       expect(text(el)).toContain('Spec approved');
       expect(approveButton()).toBeUndefined();
+      expect(risk().value).toBe('medium');
+      expect(risk().selectedOptions[0]?.textContent?.trim()).toBe('Medium');
     });
     fixture.destroy();
   });

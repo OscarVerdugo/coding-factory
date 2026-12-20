@@ -1,3 +1,4 @@
+import { Risk } from '@factory/shared';
 import { createHash } from 'node:crypto';
 
 export function sha256(content: string): string {
@@ -65,4 +66,14 @@ export function specTemplate(
     'Files likely involved, gotchas, patterns to copy.',
     '',
   ].join('\n');
+}
+
+/**
+ * The risk in the first line that starts with `**Risk:**`, or null when it is not exactly one
+ * valid value. HTML comments are ignored: the template's own comment contains the word "high".
+ */
+export function riskFromSpec(content: string): Risk | null {
+  const line = /^\*\*Risk:\*\*(.*)$/m.exec(content.replace(/<!--[\s\S]*?-->/g, ''));
+  const risk = Risk.safeParse(line?.[1]?.trim().toLowerCase());
+  return risk.success ? risk.data : null;
 }

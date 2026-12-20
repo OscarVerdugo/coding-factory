@@ -17,7 +17,7 @@ import { resolveInsideRoots } from '../fs/paths';
 import { gitErrorLine, removeWorktree } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
 import { audit, getOwner, getSettings } from '../services/owner';
-import { sha256 } from '../services/specs';
+import { riskFromSpec, sha256 } from '../services/specs';
 import {
   findUpdate as findOwned,
   readSpec,
@@ -188,7 +188,10 @@ export async function updateRoutes(
     return { content: body.content, hash, approved: update.specHashApproved === hash };
   });
 
-  /** spec_draft → spec_approved, only if the spec on disk is the one the user read. */
+  /**
+   * spec_draft → spec_approved, only if the spec on disk is the one the user read.
+   * The spec's risk becomes the update's; without a valid one, the current risk stays.
+   */
   app.post('/api/updates/:id/spec/approve', async (request): Promise<Update> => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
@@ -205,8 +208,16 @@ export async function updateRoutes(
         'The spec changed on disk since you loaded it. Reload it and review it again.',
       );
     }
-    const row = setUpdate(id, { state: 'spec_approved', specHashApproved: spec.hash });
-    audit(db, owner.id, 'update.spec.approve', `update:${id}`, { hash: spec.hash });
+    const risk = riskFromSpec(spec.content);
+    const row = setUpdate(id, {
+      state: 'spec_approved',
+      specHashApproved: spec.hash,
+      ...(risk !== null ? { risk } : {}),
+    });
+    audit(db, owner.id, 'update.spec.approve', `update:${id}`, {
+      hash: spec.hash,
+      ...(row.risk !== update.risk ? { risk: { from: update.risk, to: row.risk } } : {}),
+    });
     return toUpdate(row, repo);
   });
 

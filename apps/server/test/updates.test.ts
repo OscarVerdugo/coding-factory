@@ -1,8 +1,10 @@
 import type { Spec, Update } from '@factory/shared';
+import { and, eq } from 'drizzle-orm';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { branchName, sha256, slugify } from '../src/services/specs';
+import { auditLog } from '../src/db/schema';
+import { branchName, riskFromSpec, sha256, slugify, specTemplate } from '../src/services/specs';
 import { cleanupTemp, git, makeApp, makeRepo, tempDir, type TestApp } from './helpers';
 
 describe('updates and specs API', () => {
@@ -170,6 +172,97 @@ describe('updates and specs API', () => {
     expect(res.statusCode).toBe(409);
   });
 
+  describe('risk from the approved spec', () => {
+    const RISK_COMMENT = '<!-- high = auth, payments, data deletion, migrations -->';
+
+    async function saveSpec(id: number, content: string): Promise<string> {
+      const res = await t.call({
+        method: 'PUT',
+        url: `/api/updates/${id}/spec`,
+        payload: { content },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<Spec>().hash;
+    }
+
+    const approve = (id: number, hash: string) =>
+      t.call({ method: 'POST', url: `/api/updates/${id}/spec/approve`, payload: { hash } });
+
+    async function setRisk(id: number, risk: string): Promise<void> {
+      const res = await t.call({ method: 'PATCH', url: `/api/updates/${id}`, payload: { risk } });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+
+    const getUpdate = async (id: number) =>
+      (await t.call({ method: 'GET', url: `/api/updates/${id}` })).json<Update>();
+
+    const approvals = (id: number): unknown[] =>
+      t.db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.action, 'update.spec.approve'), eq(auditLog.target, `update:${id}`)))
+        .orderBy(auditLog.id)
+        .all()
+        .map((entry) => entry.details);
+
+    it('sets a risk that was not set, and the header can change it afterwards', async () => {
+      const { id } = await createUpdate();
+      await startSpec(id);
+      const hash = await saveSpec(id, `# VBA-1\n\n**Risk:** medium      ${RISK_COMMENT}\n`);
+      expect((await getUpdate(id)).risk).toBeNull();
+
+      const approved = await approve(id, hash);
+      expect(approved.json<Update>()).toMatchObject({ state: 'spec_approved', risk: 'medium' });
+      expect(await getUpdate(id)).toMatchObject({ state: 'spec_approved', risk: 'medium' });
+      expect(approvals(id)).toEqual([{ hash, risk: { from: null, to: 'medium' } }]);
+
+      await setRisk(id, 'high');
+      expect(await getUpdate(id)).toMatchObject({ state: 'spec_approved', risk: 'high' });
+      expect((await getSpec(id)).approved).toBe(true);
+    });
+
+    it('replaces the current risk, and records it only when it changes', async () => {
+      const { id } = await createUpdate();
+      await startSpec(id);
+      await setRisk(id, 'high');
+      const first = await saveSpec(id, '**Risk:** low\n');
+      expect((await approve(id, first)).json<Update>().risk).toBe('low');
+
+      const second = await saveSpec(id, '**Risk:** low\n\nMore detail.\n');
+      expect((await approve(id, second)).json<Update>().risk).toBe('low');
+      expect(approvals(id)).toEqual([
+        { hash: first, risk: { from: 'high', to: 'low' } },
+        { hash: second },
+      ]);
+    });
+
+    it.each([
+      ['missing', '# VBA-1\n'],
+      ['empty', `**Risk:**      ${RISK_COMMENT}\n`],
+      ['still all options', `**Risk:** low | medium | high      ${RISK_COMMENT}\n`],
+      ['unknown', '**Risk:** extreme\n'],
+    ])('approves and keeps the risk when the line is %s', async (_case, content) => {
+      const { id } = await createUpdate();
+      await startSpec(id);
+      await setRisk(id, 'high');
+      const hash = await saveSpec(id, content);
+      const res = await approve(id, hash);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await getUpdate(id)).toMatchObject({ state: 'spec_approved', risk: 'high' });
+      expect(approvals(id)).toEqual([{ hash }]);
+    });
+
+    it('keeps the risk when the approval is refused for a stale hash', async () => {
+      const { id } = await createUpdate();
+      await startSpec(id);
+      await setRisk(id, 'high');
+      await saveSpec(id, '**Risk:** low\n');
+      expect((await approve(id, sha256('something else'))).statusCode).toBe(409);
+      expect(await getUpdate(id)).toMatchObject({ state: 'spec_draft', risk: 'high' });
+      expect(approvals(id)).toEqual([]);
+    });
+  });
+
   it('discards: removes the worktree, keeps the branch, and frees the repo', async () => {
     const { id } = await createUpdate();
     const started = await startSpec(id);
@@ -216,5 +309,30 @@ describe('spec helpers', () => {
     expect(slugify('Ñandú über straße')).toBe('nandu-uber-stra-e');
     expect(slugify('a'.repeat(60))).toHaveLength(40);
     expect(branchName('VBA-3', '¿?')).toBe('factory/VBA-3');
+  });
+
+  it.each([
+    ['low', '**Risk:** low', 'low'],
+    ['medium', '**Risk:** medium', 'medium'],
+    ['high', '**Risk:** high', 'high'],
+    ['mixed case', '**Risk:** MeDium', 'medium'],
+    ['trailing comment', '**Risk:** low      <!-- high = auth, payments -->', 'low'],
+    [
+      'CRLF line endings',
+      '# VBA-1\r\n\r\n**Risk:** low  <!-- high = auth -->\r\n\r\n## Goal\r\n',
+      'low',
+    ],
+    ['only the first line counts', '**Risk:** low\n**Risk:** high\n', 'low'],
+    ['first line invalid, second valid', '**Risk:** unknown\n**Risk:** high\n', null],
+    ['all options', '**Risk:** low | medium | high', null],
+    ['template', specTemplate('VBA-1', 'Book by phone', ''), null],
+    ['template with a risk', specTemplate('VBA-1', 'Book by phone', '', 'high'), 'high'],
+    ['empty value', '**Risk:**\nlow\n', null],
+    ['empty value with CRLF', '**Risk:**\r\nlow\r\n', null],
+    ['unknown value', '**Risk:** extreme', null],
+    ['missing line', '# VBA-1\n\n## Goal\nlow\n', null],
+    ['quoted inside a sentence', 'Read the **Risk:** high\n', null],
+  ])('reads the risk of a spec: %s', (_case, content, risk) => {
+    expect(riskFromSpec(content)).toBe(risk);
   });
 });
