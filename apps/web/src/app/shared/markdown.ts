@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ViewEncapsulation,
+  computed,
+  inject,
+  input,
+} from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
@@ -15,6 +22,8 @@ export function renderMarkdown(source: string): string {
 /** Renders a markdown document (a spec) with the app's typography. */
 @Component({
   selector: 'app-markdown',
+  // Scoped styles do not reach HTML set with innerHTML: every rule starts with `.md` instead.
+  encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<div class="md" [innerHTML]="html()"></div>`,
   styles: `
@@ -49,6 +58,12 @@ export function renderMarkdown(source: string): string {
     }
     .md :is(ul, ol) {
       padding-left: var(--space-6);
+    }
+    .md ul {
+      list-style: disc;
+    }
+    .md ol {
+      list-style: decimal;
     }
     .md li + li {
       margin-top: var(--space-1);

@@ -1,5 +1,5 @@
 import type { QaItem, QaSource, QaStatus, Risk } from '@factory/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import type { Db } from '../db';
 import { qaItems } from '../db/schema';
 import { HttpError } from '../http/errors';
@@ -81,6 +81,14 @@ export function resetQa(db: Db, updateId: number): void {
     .set({ status: 'pending' satisfies QaStatus, updatedAt: new Date() })
     .where(eq(qaItems.updateId, updateId))
     .run();
+}
+
+/** A new checklist from the agent: it replaces the agent's items and keeps the user's. */
+export function replaceAgentQa(db: Db, updateId: number, items: readonly NewQaItem[]): void {
+  db.delete(qaItems)
+    .where(and(eq(qaItems.updateId, updateId), ne(qaItems.source, 'user')))
+    .run();
+  addQaItems(db, updateId, items);
 }
 
 export function clearQa(db: Db, updateId: number): void {

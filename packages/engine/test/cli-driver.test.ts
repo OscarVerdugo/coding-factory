@@ -121,6 +121,19 @@ describe('buildCliArgs', () => {
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('plan');
   });
 
+  it('leaves out the user config, skills and unused tools when asked', () => {
+    const args = buildCliArgs({
+      ...input,
+      repoConfigOnly: true,
+      disableSkills: true,
+      tools: ['Read', 'Bash'],
+    });
+    expect(args).toContain('--strict-mcp-config');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('project,local');
+    expect(args).toContain('--disable-slash-commands');
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Bash');
+  });
+
   it('passes a JSON Schema for the final answer as one argument', () => {
     const schema = { type: 'object', properties: { items: { type: 'array' } } };
     const args = buildCliArgs({ ...input, jsonSchema: schema });

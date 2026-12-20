@@ -61,6 +61,9 @@ export const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 export const PERMISSION_TIMEOUT_MESSAGE =
   'Nobody answered this permission request within 10 minutes, so it was denied. Continue without it, or explain what you need in your final message.';
 
+/** The CLI caches prompts for 1 hour. Five minutes less, so the next run still starts in time. */
+export const WARM_SESSION_MS = 55 * 60 * 1000;
+
 interface PendingPermission {
   tool: string;
   rule: string | null;
@@ -374,6 +377,35 @@ export class RunManager {
     return row?.sessionId ?? null;
   }
 
+  /** The update's last finished spec draft, or null. */
+  lastDraft(updateId: number): Run | null {
+    return this.listRuns(updateId).find((r) => r.kind === 'spec' && r.status === 'done') ?? null;
+  }
+
+  /**
+   * The session of the update's last draft while its prompt cache is warm. Later, loading
+   * the whole conversation again costs about as much as a new session (ADR 0010).
+   */
+  warmDraftSession(updateId: number): string | null {
+    const draft = this.lastDraft(updateId);
+    if (draft === null || draft.endedAt === null) return null;
+    const age = this.now().getTime() - new Date(draft.endedAt).getTime();
+    return age < WARM_SESSION_MS ? draft.sessionId : null;
+  }
+
+  /** What the agent itself said in a run, newest first; not its subagents. */
+  answers(runId: number): string[] {
+    return this.db
+      .select({ payload: runEvents.payload })
+      .from(runEvents)
+      .where(and(eq(runEvents.runId, runId), eq(runEvents.type, 'message')))
+      .orderBy(desc(runEvents.seq))
+      .all()
+      .flatMap(({ payload }) =>
+        payload?.type === 'message' && payload.parentToolUseId === null ? [payload.text] : [],
+      );
+  }
+
   private handle(runId: number): RunHandle {
     const active = this.active.get(runId);
     if (!active) throw new HttpError('conflict', `Run ${runId} is not active.`);
@@ -409,14 +441,12 @@ export class RunManager {
     this.auditRun(active.userId, active.runId, 'run.setup', { command, ok, exitCode, durationMs });
 
     if (ok && !active.stopRequested) {
-      const { appendSystemPrompt } = params.input;
-      const done = setupDonePrompt(command);
       active.handle = this.startAgent({
         ...params,
         input: {
           ...params.input,
-          appendSystemPrompt:
-            appendSystemPrompt !== undefined ? `${appendSystemPrompt}\n${done}` : done,
+          // Not in the system prompt: a resumed session keeps the one it started with.
+          prompt: `${params.input.prompt}\n\n${setupDonePrompt(command)}`,
         },
       });
       return null;

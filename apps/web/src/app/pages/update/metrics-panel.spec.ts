@@ -29,6 +29,8 @@ const TOTALS: RunTotals = {
   costUsdEstimate: 1.2,
   numTurns: 14,
   agentMs: 192_000,
+  newTokens: 57_246,
+  limitPoints: 1,
   missing: null,
   incomplete: 0,
 };
@@ -39,6 +41,8 @@ const NO_RUNS: UpdateMetrics['runs'] = {
     costUsdEstimate: 0,
     numTurns: 0,
     agentMs: null,
+    newTokens: null,
+    limitPoints: null,
     missing: 'not_reached',
     incomplete: 0,
   },
@@ -51,9 +55,26 @@ const METRICS: UpdateMetrics = {
   runs: {
     kinds: [
       { kind: 'implement', ...TOTALS },
-      { kind: 'fix', ...TOTALS, runs: 2, costUsdEstimate: 0.3, numTurns: 6, agentMs: 45_000 },
+      {
+        kind: 'fix',
+        ...TOTALS,
+        runs: 2,
+        costUsdEstimate: 0.3,
+        numTurns: 6,
+        agentMs: 45_000,
+        newTokens: 3000,
+        limitPoints: 2,
+      },
     ],
-    total: { ...TOTALS, runs: 3, costUsdEstimate: 1.5, numTurns: 20, agentMs: 237_000 },
+    total: {
+      ...TOTALS,
+      runs: 3,
+      costUsdEstimate: 1.5,
+      numTurns: 20,
+      agentMs: 237_000,
+      newTokens: 60_246,
+      limitPoints: 3,
+    },
     fixes: 2,
     active: false,
   },
@@ -164,9 +185,9 @@ describe('MetricsPanel', () => {
     expect(figure('QA now')).toBe('4 passed, 0 failed');
     expect(figure('Failed at least once')).toBe('1');
     expect(rows()).toEqual([
-      ['Implementation', '1', '$1.20 est.', '14', '3m 12s'],
-      ['Fix', '2', '$0.30 est.', '6', '45s'],
-      ['Total', '3', '$1.50 est.', '20', '3m 57s'],
+      ['Implementation', '1', '$1.20 est.', '57,246', '1 pt', '14', '3m 12s'],
+      ['Fix', '2', '$0.30 est.', '3,000', '2 pts', '6', '45s'],
+      ['Total', '3', '$1.50 est.', '60,246', '3 pts', '20', '3m 57s'],
     ]);
     expect(clean(el)).not.toContain('so far');
     expect(el.querySelector('.callout')).toBeNull();
@@ -191,6 +212,8 @@ describe('MetricsPanel', () => {
       costUsdEstimate: null,
       numTurns: null,
       agentMs: null,
+      newTokens: null,
+      limitPoints: null,
       missing: 'not_recorded',
       incomplete: 1,
     };
@@ -208,7 +231,7 @@ describe('MetricsPanel', () => {
     for (const label of ['Total time', 'Agent time', 'QA now', 'Failed at least once']) {
       expect(figure(label), label).toBe('Not recorded');
     }
-    const missing = ['Not recorded', 'Not recorded', 'Not recorded'];
+    const missing = Array<string>(5).fill('Not recorded');
     expect(rows()).toEqual([
       ['Implementation', '1', ...missing],
       ['Total', '1', ...missing],

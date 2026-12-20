@@ -33,6 +33,15 @@ export interface StartRunInput {
    * turn's result text is the JSON answer.
    */
   jsonSchema?: Record<string, unknown>;
+  /** The built-in tools the agent has. Undefined = the CLI's default set. */
+  tools?: readonly string[];
+  /**
+   * Leave out what the user installed for themselves: settings, plugins, skills, agents and
+   * MCP servers. The repo's own settings, hooks, agents and CLAUDE.md still load (ADR 0010).
+   */
+  repoConfigOnly?: boolean;
+  /** Load no skills or commands, the CLI's own included. */
+  disableSkills?: boolean;
 }
 
 export interface PermissionAnswer {

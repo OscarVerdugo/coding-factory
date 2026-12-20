@@ -18,6 +18,13 @@ export const RunTotals = z.object({
   numTurns: z.number().int().nullable(),
   /** How long the agent processes were open. Setup commands are not included. */
   agentMs: z.number().nullable(),
+  /** Tokens sent for the first time (input and cache writes): most of what a run costs. */
+  newTokens: z.number().int().nullable(),
+  /**
+   * Points of the 5-hour plan limit that went by during the runs. Whatever else used the
+   * plan at the same time is included: the CLI reports only the account's total.
+   */
+  limitPoints: z.number().nullable(),
   /** Why the null figures of this group are missing. Null when none is. */
   missing: MissingReason.nullable(),
   /** Ended runs whose time, cost or turns may be missing from the sums. */

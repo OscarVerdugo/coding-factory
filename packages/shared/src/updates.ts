@@ -66,6 +66,8 @@ export const Spec = z.object({
   hash: z.string(),
   /** True when this exact content is the approved one. */
   approved: z.boolean(),
+  /** The agent's last finished draft, while the spec is a draft. Null without one. */
+  agentDraft: z.object({ questions: z.string().nullable() }).nullable(),
 });
 export type Spec = z.infer<typeof Spec>;
 

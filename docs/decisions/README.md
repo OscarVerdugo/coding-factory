@@ -13,3 +13,4 @@ One file per decision: context, decision, consequences. To change a decision, ad
 | [0007](0007-merge-into-the-base-branch.md) | Merge into the base branch in its clean checkout, or without a working tree | Accepted |
 | [0008](0008-automatic-permissions.md) | Automatic permissions use the CLI's auto mode | Accepted |
 | [0009](0009-setup-commands-without-a-shell.md) | Setup commands of new worktrees start without a shell | Accepted |
+| [0010](0010-one-lean-session-per-update.md) | One lean session per update: spec and code share it, and the code run writes the checklist | Accepted |

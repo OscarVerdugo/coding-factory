@@ -2,6 +2,7 @@ import {
   AnswerPermissionRequest,
   RequestChangesRequest,
   SendRunMessageRequest,
+  SpecDraftRequest,
   StartRunRequest,
   unfinishedSession,
   type Run,
@@ -18,14 +19,16 @@ import {
   SPEC_ALLOWED_TOOLS,
   SPEC_DISALLOWED_TOOLS,
 } from '../runs/permissions';
+import { sessionProfile } from '../runs/profile';
 import {
   RUN_SYSTEM_PROMPT,
-  SPEC_SYSTEM_PROMPT,
   continuePrompt,
+  extractQuestions,
   extractSpec,
   fixPrompt,
   implementPrompt,
   specDraftPrompt,
+  specReplyPrompt,
 } from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
 import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
@@ -38,6 +41,7 @@ import {
   startSpecFiles,
   toUpdate,
 } from '../services/updates';
+import { saveWrittenChecklist, separateQa } from './qa';
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
 /** States where the user reviews the agent's work. */
@@ -50,6 +54,11 @@ export const REVIEWABLE: ReadonlySet<string> = new Set([
 
 const RunParams = IdParams.extend({ runId: z.coerce.number().int().positive() });
 const PermissionParams = z.object({ requestId: z.string().min(1).max(200) });
+
+/** The questions a finished spec draft ended with. */
+export function draftQuestions(runs: RunManager, runId: number): string | null {
+  return extractQuestions(runs.answers(runId)[0] ?? null);
+}
 
 export interface RunRoutesOptions {
   db: Db;
@@ -65,7 +74,8 @@ export async function runRoutes(
   /**
    * spec_approved → running: an `implement` run in the update's worktree. The repo's setup
    * command runs first, until a session has written code in this worktree. After a run that
-   * did not finish, it continues that session unless the user asks for a fresh one.
+   * did not finish, it continues that session unless the user asks for a fresh one. The first
+   * run continues the session that drafted the spec, which has already read the code.
    */
   app.post('/api/updates/:id/run', async (request, reply) => {
     const owner = getOwner(db);
@@ -91,7 +101,9 @@ export async function runRoutes(
     }
 
     const settings = getSettings(db, owner.id);
-    const sessionId = fresh ? null : unfinishedSession(runs.listRuns(id));
+    const unfinished = fresh ? null : unfinishedSession(runs.listRuns(id));
+    const sessionId =
+      unfinished ?? (fresh || runs.lastSession(id) !== null ? null : runs.warmDraftSession(id));
     const run = runs.start({
       userId: owner.id,
       updateId: id,
@@ -103,10 +115,11 @@ export async function runRoutes(
         : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: (sessionId !== null ? continuePrompt : implementPrompt)(
+        prompt: (unfinished !== null ? continuePrompt : implementPrompt)(
           update.key,
           update.specPath!,
           spec.content,
+          !separateQa(update),
         ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
@@ -114,9 +127,12 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+        ...sessionProfile(update.worktreePath!, settings),
       },
       onEnd: (reason) => {
+        if (reason === 'done' && !separateQa(update)) {
+          saveWrittenChecklist(db, runs, owner.id, id, run.id);
+        }
         // done → in_review (agent_done is passed through at once: the diff is ready).
         // Anything else returns to spec_approved so the user can run again.
         setUpdate(db, id, { state: reason === 'done' ? 'in_review' : 'spec_approved' });
@@ -132,13 +148,15 @@ export async function runRoutes(
   });
 
   /**
-   * "Draft with agent": a read-only `spec` run (plan mode). Starts the spec first when the
+   * "Draft with agent": a read-only `spec` run. With `reply`, the user's answer to the last
+   * draft, it goes on from that draft, in its session while that is cheap. Starts the spec first when the
    * update is an idea. When the run ends with a spec, it replaces `specs/<KEY>.md`; the
    * update stays in spec_draft for the user to review and approve.
    */
   app.post('/api/updates/:id/spec/draft', async (request, reply) => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
+    const { reply: answer } = parseInput(SpecDraftRequest, request.body ?? {});
     const found = findUpdate(db, owner.id, id);
     const repo = found.repo;
     let update = found.update;
@@ -151,6 +169,10 @@ export async function runRoutes(
     if (runs.isRepoBusy(repo.id)) {
       throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
     }
+    const lastDraft = runs.lastDraft(id);
+    if (answer !== undefined && lastDraft === null) {
+      throw new HttpError('conflict', `The agent has not drafted the spec of ${update.key} yet.`);
+    }
     if (update.state === 'idea') {
       update = await startSpecFiles(db, owner.id, update, repo, defaultWorktreesDir);
     }
@@ -158,20 +180,34 @@ export async function runRoutes(
     const file = specFile(update);
     const key = update.key;
 
+    const sessionId = answer !== undefined ? runs.warmDraftSession(id) : null;
     const settings = getSettings(db, owner.id);
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
       kind: 'spec',
+      ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: specDraftPrompt(key, update.title, update.notes, update.specPath!, current.content),
-        permissionMode: 'plan',
-        appendSystemPrompt: SPEC_SYSTEM_PROMPT,
+        prompt:
+          answer !== undefined && sessionId !== null
+            ? specReplyPrompt(update.specPath!, answer)
+            : specDraftPrompt(
+                key,
+                update.title,
+                update.notes,
+                update.specPath!,
+                current.content,
+                answer !== undefined
+                  ? { questions: draftQuestions(runs, lastDraft!.id), reply: answer }
+                  : undefined,
+              ),
+        permissionMode: writePermissionMode(settings),
+        appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: SPEC_ALLOWED_TOOLS,
         disallowedTools: SPEC_DISALLOWED_TOOLS,
-        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+        ...sessionProfile(update.worktreePath!, settings),
       },
       onEnd: (reason, { lastText }) => {
         if (reason !== 'done') return null;
@@ -189,7 +225,11 @@ export async function runRoutes(
         return null;
       },
     });
-    audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
+    audit(db, owner.id, 'run.start', `update:${id}`, {
+      runId: run.id,
+      kind: run.kind,
+      resumed: sessionId !== null,
+    });
     return reply.code(201).send({ run, update: toUpdate(update, repo) });
   });
 
@@ -225,6 +265,7 @@ export async function runRoutes(
         prompt: fixPrompt(
           update.key,
           comment,
+          !separateQa(update),
           spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
         ),
         permissionMode: writePermissionMode(settings),
@@ -232,9 +273,12 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+        ...sessionProfile(update.worktreePath!, settings),
       },
-      onEnd: () => {
+      onEnd: (reason) => {
+        if (reason === 'done' && !separateQa(update)) {
+          saveWrittenChecklist(db, runs, owner.id, id, run.id);
+        }
         setUpdate(db, id, { state: 'in_review' });
       },
     });

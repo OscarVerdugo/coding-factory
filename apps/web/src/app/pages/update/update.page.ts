@@ -25,6 +25,7 @@ import { ProjectsStore } from '../../core/projects.store';
 import { RISK_LABEL, STATE_INFO, chipClass } from '../../shared/update-state';
 import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
+import { UiField } from '../../ui/field';
 import { ToastService } from '../../ui/toast';
 import { DiffPanel } from './diff-panel';
 import { MergePanel } from './merge-panel';
@@ -69,6 +70,7 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
     Markdown,
     RunPanel,
     UiButton,
+    UiField,
     LucideBot,
     LucideCheck,
     LucideCircleAlert,
@@ -426,6 +428,38 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
                       </button>
                     </div>
                   }
+                  @if (canReply()) {
+                    <form class="reply" (submit)="$event.preventDefault(); replyToDraft()">
+                      @if (spec()?.agentDraft?.questions; as questions) {
+                        <h3 class="reply__title">The agent has questions</h3>
+                        <app-markdown [source]="questions" />
+                      }
+                      <ui-field
+                        label="Answer the agent"
+                        for="spec-reply"
+                        hint="It updates this draft with your answer. Nothing is coded until you approve the spec."
+                      >
+                        <textarea
+                          id="spec-reply"
+                          class="input"
+                          rows="3"
+                          maxlength="20000"
+                          placeholder="Your answers, or what to change in the spec"
+                          [value]="reply()"
+                          (input)="reply.set($any($event.target).value)"
+                        ></textarea>
+                      </ui-field>
+                      <button
+                        ui-button
+                        type="submit"
+                        [disabled]="reply().trim() === '' || dirty() || saving()"
+                        [title]="dirty() ? 'Save first' : ''"
+                        [loading]="drafting()"
+                      >
+                        <svg lucideBot aria-hidden="true"></svg>Send answer
+                      </button>
+                    </form>
+                  }
                   @if (view() === 'preview') {
                     <app-markdown class="panel__body preview" [source]="draft()" />
                   } @else {
@@ -640,6 +674,19 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
     .drafting button {
       margin-left: auto;
     }
+    .reply {
+      display: grid;
+      gap: var(--space-3);
+      padding: var(--space-4);
+      border-bottom: 1px solid var(--border);
+    }
+    .reply__title {
+      font-size: var(--text-sm);
+      font-weight: 600;
+    }
+    .reply button {
+      justify-self: end;
+    }
     .preview {
       display: block;
       min-height: 28rem;
@@ -739,6 +786,14 @@ export class UpdatePage {
   /** A `spec` run is drafting: the editor is read-only until it ends. */
   protected readonly specRunActive = signal(false);
   protected readonly drafting = signal(false);
+  /** The user's answer to the agent's draft, not sent yet. */
+  protected readonly reply = signal('');
+  protected readonly canReply = computed(
+    () =>
+      this.update()?.state === 'spec_draft' &&
+      !this.specRunActive() &&
+      (this.spec()?.agentDraft ?? null) !== null,
+  );
   /** Permission requests of the active run waiting for the user. */
   protected readonly waitingOnYou = signal<ReadonlySet<string>>(new Set());
   /** Estimated cost of every run of the update, failed ones included; null without runs. */
@@ -776,6 +831,7 @@ export class UpdatePage {
         this.spec.set(null);
         this.specError.set(null);
         this.draft.set('');
+        this.reply.set('');
         this.specRunActive.set(false);
         this.qaRunActive.set(false);
         this.waitingOnYou.set(new Set());
@@ -917,10 +973,23 @@ export class UpdatePage {
       });
       if (!ok) return;
     }
+    await this.startDraft(u);
+  }
+
+  /** Sends the user's answer: the agent goes on from its draft. */
+  protected async replyToDraft(): Promise<void> {
+    const u = this.update();
+    const reply = this.reply().trim();
+    if (!u || reply === '' || this.dirty() || this.drafting() || this.busy()) return;
+    await this.startDraft(u, reply);
+  }
+
+  private async startDraft(u: Update, reply?: string): Promise<void> {
     this.drafting.set(true);
     this.busy.set(true);
     try {
-      const { update } = await this.api.draftSpec(u.id);
+      const { update } = await this.api.draftSpec(u.id, reply);
+      this.reply.set('');
       this.update.set(update);
       this.specRunActive.set(true);
       this.tab.set('run');

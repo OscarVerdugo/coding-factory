@@ -27,6 +27,7 @@ import {
   toUpdate,
 } from '../services/updates';
 import type { RunManager } from '../runs/run-manager';
+import { draftQuestions } from './runs';
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
 
@@ -155,10 +156,17 @@ export async function updateRoutes(
     return toUpdate(row, repo);
   });
 
+  /** The agent's last draft, while the user can still answer it. */
+  function agentDraft(update: { id: number; state: string }): Spec['agentDraft'] {
+    const run = update.state === 'spec_draft' ? runs.lastDraft(update.id) : null;
+    return run === null ? null : { questions: draftQuestions(runs, run.id) };
+  }
+
   app.get('/api/updates/:id/spec', async (request): Promise<Spec> => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
-    return readSpec(findUpdate(owner.id, id).update);
+    const { update } = findUpdate(owner.id, id);
+    return { ...(await readSpec(update)), agentDraft: agentDraft(update) };
   });
 
   /** Saves the spec. Changing an approved spec sends the update back to spec_draft. */
@@ -185,7 +193,12 @@ export async function updateRoutes(
       setUpdate(id, {});
     }
     audit(db, owner.id, 'update.spec.save', `update:${id}`, { hash });
-    return { content: body.content, hash, approved: update.specHashApproved === hash };
+    return {
+      content: body.content,
+      hash,
+      approved: update.specHashApproved === hash,
+      agentDraft: agentDraft(findUpdate(owner.id, id).update),
+    };
   });
 
   /**

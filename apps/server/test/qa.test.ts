@@ -7,6 +7,7 @@ import { parseQaOutput, QA_JSON_SCHEMA } from '../src/routes/qa';
 import {
   GIT_TIMEOUT_MS,
   agentCommits,
+  answering,
   get,
   inReview as flowInReview,
   post,
@@ -63,6 +64,83 @@ describe('QA output', () => {
     // The CLI rejects the 2020-12 meta-schema key.
     expect(QA_JSON_SCHEMA).not.toHaveProperty('$schema');
     expect(QA_JSON_SCHEMA).toMatchObject({ type: 'object', required: ['items'] });
+  });
+});
+
+const check = (title: string) => ({
+  title,
+  steps: ['Open index.html'],
+  expected: 'Sat 9-14 is listed',
+  source: 'criterion',
+  risk: 'low',
+});
+const checklistBlock = (...titles: string[]) =>
+  `Done.\n<qa>\n${JSON.stringify({ items: titles.map(check) })}\n</qa>`;
+
+describe('checklist from the agent that wrote the code', { timeout: GIT_TIMEOUT_MS }, () => {
+  /** Low risk, approved; `answers` are the agent's final messages, run by run. */
+  async function lowRisk(...answers: string[]): Promise<Ctx> {
+    const ctx = await flowInReview((app) => (t = app), [], {
+      risk: 'low',
+      edit: (lines, run) => answering(lines, answers[run] ?? 'Done.'),
+    });
+    agentCommits(ctx.worktree);
+    return ctx;
+  }
+  const approve = async ({ t, update }: Ctx) => {
+    const res = await post(t, `/api/updates/${update.id}/review/approve`);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json<Update>().state).toBe('qa');
+  };
+  const kinds = async ({ t, update }: Ctx) =>
+    (await get<Run[]>(t, `/api/updates/${update.id}/runs`)).map((r) => r.kind);
+
+  it('is saved when the run ends, with no separate QA run', async () => {
+    const ctx = await lowRisk(checklistBlock('Saturday shows'));
+    expect(JSON.stringify(ctx.driver.processes[0]!.stdin[0])).toContain('<qa>');
+    await approve(ctx);
+    expect(await kinds(ctx)).toEqual(['implement']);
+    const list = await qa(ctx.t, ctx.update.id);
+    expect(list).toMatchObject({ generating: false, problem: null });
+    expect(list.items.map((i) => [i.title, i.status])).toEqual([['Saturday shows', 'pending']]);
+  });
+
+  it('an empty checklist is an answer; a missing or invalid one offers to generate it', async () => {
+    const empty = await lowRisk(checklistBlock());
+    await approve(empty);
+    expect(await qa(empty.t, empty.update.id)).toMatchObject({ items: [], problem: null });
+    await empty.t.close();
+
+    const invalid = await lowRisk('Done.\n<qa>{"items":[{"title":"x"}]}</qa>');
+    await approve(invalid);
+    expect(await kinds(invalid)).toEqual(['implement']);
+    expect((await qa(invalid.t, invalid.update.id)).problem).toMatch(/without a valid checklist/);
+  });
+
+  it('a fix replaces it and keeps the checks of the user, or leaves it as it was', async () => {
+    const ctx = await lowRisk(checklistBlock('Old'), 'Fixed.', checklistBlock('New'));
+    const { t, update } = ctx;
+    await approve(ctx);
+    await post(t, `/api/updates/${update.id}/qa/items`, {
+      title: 'Mine',
+      steps: [],
+      expected: '',
+      risk: 'low',
+    });
+    const fix = async () => {
+      const res = await post(t, `/api/updates/${update.id}/review/request-changes`, {
+        comment: 'Change it.',
+      });
+      await waitEnded(t, update.id, res.json<Run>().id);
+      return (await qa(t, update.id)).items.map((i) => i.title);
+    };
+    expect(await fix()).toEqual(['Old', 'Mine']);
+    expect(await fix()).toEqual(['Mine', 'New']);
+  });
+
+  it('is not asked for with high risk', async () => {
+    const { driver } = await inReview();
+    expect(JSON.stringify(driver.processes[0]!.stdin[0])).not.toContain('<qa>');
   });
 });
 

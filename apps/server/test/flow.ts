@@ -1,5 +1,5 @@
 import { FakeDriver, loadFixture, type FixtureName } from '@factory/engine';
-import type { QaChecklist, QaState, Run, RunDetail, Spec, Update } from '@factory/shared';
+import type { QaChecklist, QaState, Risk, Run, RunDetail, Spec, Update } from '@factory/shared';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect } from 'vitest';
@@ -47,14 +47,23 @@ export interface Ctx {
 
 /**
  * An update whose implement run has ended: in review, with its worktree. Runs play
- * `fixtures` in order, then `text-only`. `track` gets the app at once, to close it.
+ * `fixtures` in order, then `text-only`. `track` gets the app at once, to close it. The
+ * risk is high unless `risk` says otherwise, so approving the code starts a `qa_gen` run.
+ * `edit` changes the lines of a run, by its position.
  */
 export async function inReview(
   track: (t: TestApp) => void,
   fixtures: FixtureName[] = ['text-only'],
+  {
+    risk = 'high',
+    edit = (lines) => lines,
+  }: { risk?: Risk; edit?: (lines: string[], run: number) => string[] } = {},
 ): Promise<Ctx> {
   const queue = [...fixtures];
-  const driver = new FakeDriver(() => ({ lines: loadFixture(queue.shift() ?? 'text-only') }));
+  let started = 0;
+  const driver = new FakeDriver(() => ({
+    lines: edit(loadFixture(queue.shift() ?? 'text-only'), started++),
+  }));
   const t = await makeApp(undefined, driver);
   track(t);
   const root = tempDir();
@@ -90,6 +99,7 @@ export async function inReview(
       payload: { title: 'Weekend hours', repoId },
     })
   ).json<Update>();
+  await t.call({ method: 'PATCH', url: `/api/updates/${id}`, payload: { risk } });
   await t.call({ method: 'POST', url: `/api/updates/${id}/spec/start` });
   const spec = (await t.call({ method: 'GET', url: `/api/updates/${id}/spec` })).json<Spec>();
   await t.call({
@@ -103,6 +113,21 @@ export async function inReview(
   expect(update.state).toBe('in_review');
   return { t, driver, repo, update, worktree: update.worktreePath! };
 }
+
+/** The text-only fixture with another answer from the agent. */
+export const answering = (lines: string[], text: string): string[] =>
+  lines.map((line) => {
+    const event = JSON.parse(line) as {
+      type: string;
+      result?: string;
+      message?: { content: { type: string; text?: string }[] };
+    };
+    if (event.type === 'result') event.result = text;
+    if (event.type === 'assistant') {
+      for (const block of event.message!.content) if (block.type === 'text') block.text = text;
+    }
+    return JSON.stringify(event);
+  });
 
 export async function waitEnded(t: TestApp, updateId: number, runId: number): Promise<RunDetail> {
   for (let i = 0; i < 300; i++) {

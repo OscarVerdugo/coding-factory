@@ -64,6 +64,14 @@ export function addActivity(log: RunLog, event: RunEventOf<'activity'>, at: stri
   return { ...log, activity: { event, at } };
 }
 
+/** The QA checklist that ends a message is JSON for the app: the QA tab shows it. */
+function withoutChecklist(text: string): string {
+  return text.replace(
+    /<qa>\s*(?:```(?:json)?\s*)?\{[\s\S]*?(?:<\/qa>|$)/g,
+    '*The manual checks are in the QA tab once you approve the code.*',
+  );
+}
+
 /** Appends a streaming delta, unless the final message for it is already stored. */
 export function addDelta(log: RunLog, messageId: string, text: string): RunLog {
   const done = log.events.some(
@@ -226,7 +234,12 @@ export function runItems(log: RunLog): RunItem[] {
         userMessages += 1;
         break;
       case 'message':
-        items.push({ kind: 'assistant', key, text: event.text, streaming: false });
+        items.push({
+          kind: 'assistant',
+          key,
+          text: withoutChecklist(event.text),
+          streaming: false,
+        });
         break;
       case 'tool.call': {
         const item: Extract<RunItem, { kind: 'tool' }> = {
@@ -297,7 +310,12 @@ export function runItems(log: RunLog): RunItem[] {
     }
   }
   for (const [messageId, text] of log.streaming) {
-    items.push({ kind: 'assistant', key: `live-${messageId}`, text, streaming: true });
+    items.push({
+      kind: 'assistant',
+      key: `live-${messageId}`,
+      text: withoutChecklist(text),
+      streaming: true,
+    });
   }
   return items;
 }
