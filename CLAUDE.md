@@ -29,7 +29,7 @@
 
 ## Commands
 - `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build`: all must pass before a change is done.
-- A fresh worktree has no `node_modules`: run `npm ci` first (allowed without asking). Never `npm install` there.
+- If a worktree has no `node_modules`, run `npm ci` first (allowed without asking). The app runs it before the agent when the repo's setup command is `npm ci` (ADR 0009); then it is not needed. Never `npm install` there.
 - Hooks in `.claude/hooks` (Node, tested by `npm run test:hooks`, part of `npm test`): `quality-gate.mjs` runs typecheck, lint, format:check and the tests when Claude finishes with code changes, and blocks until they pass; `human-only-git.mjs` blocks push, merge and other human-only actions on `factory/*` branches (ADR 0004).
 - `npm run dev:server` + `npm run dev:web` for development. `npm run db:generate -w @factory/server` after changing `apps/server/src/db/schema.ts`; commit the generated migration.
 - `apps/web/tsconfig.json` maps `@factory/shared` to its source with `paths`. Without it, `ng serve` serves the package as raw TypeScript and runtime imports break in the browser (`Unexpected token 'export'`), while tests and `ng build` still pass. Check new workspace packages in `ng serve` too.

@@ -14,7 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import type { ProjectDetail, RepoStatus, Update } from '@factory/shared';
+import type { ProjectDetail, Repo, RepoStatus, Update } from '@factory/shared';
 import {
   LucideCircleAlert,
   LucideFolderGit2,
@@ -126,6 +126,7 @@ export const STATUS_POLL_MS = 5000;
                   [repo]="repo"
                   [status]="statuses()[repo.id] ?? null"
                   [statusError]="statusErrors()[repo.id] ?? null"
+                  (updated)="replaceRepo($event)"
                   (remove)="removeRepo(repo.id, repo.name, repo.path)"
                 />
               }
@@ -368,6 +369,13 @@ export class ProjectPage {
     } catch (error) {
       this.toast.error('Could not add the repo', errorMessage(error));
     }
+  }
+
+  /** A repo card saved a change. */
+  protected replaceRepo(repo: Repo): void {
+    this.project.update(
+      (p) => p && { ...p, repos: p.repos.map((r) => (r.id === repo.id ? repo : r)) },
+    );
   }
 
   protected async removeRepo(repoId: number, name: string, path: string): Promise<void> {

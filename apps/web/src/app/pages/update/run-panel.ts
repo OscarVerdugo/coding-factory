@@ -47,10 +47,12 @@ import {
   RUN_KIND_LABEL,
   RUN_STATUS,
   addDelta,
+  addSetupOutput,
   addStored,
   formatCost,
   formatDuration,
   isActive,
+  isSettingUp,
   pendingPermissions,
   permissionOutcome,
   runItems,
@@ -154,7 +156,7 @@ const STICK_PX = 48;
                 ui-button
                 size="sm"
                 type="button"
-                [disabled]="r.status !== 'running'"
+                [disabled]="r.status !== 'running' || settingUp()"
                 [loading]="acting() === 'interrupt'"
                 (click)="interrupt()"
               >
@@ -313,6 +315,58 @@ const STICK_PX = 48;
                   </details>
                 </li>
               }
+              @case ('setup') {
+                <li class="entry">
+                  <!-- Open while it runs and after a failure; folds when it succeeds. -->
+                  <details class="tool setup" [open]="item.result ? !item.result.ok : active()">
+                    <summary class="tool__summary">
+                      <svg lucideTerminal [size]="14" aria-hidden="true"></svg>
+                      <span class="setup__name">Setup</span>
+                      <span class="tool__args mono">{{ item.command }}</span>
+                      @if (item.result; as result) {
+                        <span class="mono setup__time">{{ duration(result.durationMs) }}</span>
+                        @if (result.ok) {
+                          <svg
+                            lucideCircleCheck
+                            class="tool__state tool__state--ok"
+                            [size]="14"
+                            aria-label="Succeeded"
+                          ></svg>
+                        } @else {
+                          <svg
+                            lucideCircleX
+                            class="tool__state tool__state--failed"
+                            [size]="14"
+                            aria-label="Failed"
+                          ></svg>
+                        }
+                      } @else if (active()) {
+                        <svg
+                          lucideLoaderCircle
+                          class="spin tool__state"
+                          [size]="14"
+                          aria-label="Running"
+                        ></svg>
+                      } @else {
+                        <span class="setup__time">Did not finish</span>
+                      }
+                    </summary>
+                    <div class="tool__body">
+                      @if (item.result?.error; as error) {
+                        <p class="setup__error">Failed: {{ error }}.</p>
+                      }
+                      <p class="tool__label">Output</p>
+                      <div class="entry__pre setup__output">
+                        <div
+                          [textContent]="
+                            item.output || (item.result || !active() ? '(empty)' : 'No output yet.')
+                          "
+                        ></div>
+                      </div>
+                    </div>
+                  </details>
+                </li>
+              }
               @case ('permission') {
                 <li class="entry">
                   @if (item.answer; as answer) {
@@ -427,6 +481,8 @@ const STICK_PX = 48;
               class="input composer__input"
               rows="2"
               placeholder="Steer the agent…"
+              aria-describedby="run-message-hint"
+              [disabled]="settingUp()"
               [value]="message()"
               (input)="message.set($any($event.target).value)"
               (keydown)="onComposerKey($event)"
@@ -434,13 +490,15 @@ const STICK_PX = 48;
             <button
               ui-button
               type="submit"
-              [disabled]="message().trim() === ''"
+              [disabled]="message().trim() === '' || settingUp()"
               [loading]="acting() === 'send'"
             >
               <svg lucideSend aria-hidden="true"></svg>Send
             </button>
-            <span class="subtle composer__hint">
-              @if (run()?.status === 'waiting') {
+            <span class="subtle composer__hint" id="run-message-hint">
+              @if (settingUp()) {
+                The setup command is running. The agent starts when it succeeds.
+              } @else if (run()?.status === 'waiting') {
                 Interrupted. Send a message to continue, or Stop.
               } @else {
                 Ctrl+Enter sends. The agent reads it after its current step.
@@ -594,6 +652,26 @@ const STICK_PX = 48;
       font-size: var(--text-sm);
       color: var(--warn);
     }
+    .setup__name {
+      flex: none;
+      font-weight: 500;
+      color: var(--text);
+    }
+    .setup__time {
+      flex: none;
+      color: var(--text-subtle);
+    }
+    .setup__error {
+      margin-top: var(--space-3);
+      font-size: var(--text-sm);
+      color: var(--danger);
+      overflow-wrap: anywhere;
+    }
+    /* A reversed column stays scrolled to its end: the newest output, where errors are. */
+    .setup__output {
+      display: flex;
+      flex-direction: column-reverse;
+    }
     .perm {
       border: 1px solid var(--border);
       border-radius: var(--radius);
@@ -740,6 +818,8 @@ export class RunPanel {
     }
   });
   protected readonly items = computed(() => runItems(this.log()));
+  /** The agent has not started yet: there is nothing to interrupt or steer. */
+  protected readonly settingUp = computed(() => this.active() && isSettingUp(this.items()));
   protected readonly waitingOnYou = computed(() => pendingPermissions(this.items()).length);
   protected readonly statusChip = computed(() => {
     const r = this.run();
@@ -860,8 +940,9 @@ export class RunPanel {
     if (!r || this.acting()) return;
     const ok = await this.confirmer.confirm({
       title: `Stop run #${this.runs().length - this.runs().indexOf(r)}?`,
-      message:
-        'The agent process is stopped. Files it already changed stay in the worktree; you can run again later.',
+      message: this.settingUp()
+        ? 'The setup command is stopped and the agent does not start. You can run again later.'
+        : 'The agent process is stopped. Files it already changed stay in the worktree; you can run again later.',
       target: this.update().worktreePath ?? this.update().key,
       confirmLabel: 'Stop run',
       tone: 'danger',
@@ -888,7 +969,7 @@ export class RunPanel {
     event?.preventDefault();
     const r = this.run();
     const text = this.message().trim();
-    if (!r || text === '' || this.acting()) return;
+    if (!r || text === '' || this.acting() || this.settingUp()) return;
     this.acting.set('send');
     try {
       await this.api.sendRunMessage(r.updateId, r.id, text);
@@ -965,9 +1046,8 @@ export class RunPanel {
 
   private applyEvent(log: RunLog, m: Extract<WsTopicMessage, { type: 'run.event' }>): RunLog {
     if (m.seq === null) {
-      return m.event.type === 'message.delta'
-        ? addDelta(log, m.event.messageId, m.event.text)
-        : log;
+      if (m.event.type === 'message.delta') return addDelta(log, m.event.messageId, m.event.text);
+      return m.event.type === 'setup.output' ? addSetupOutput(log, m.event.text) : log;
     }
     return addStored(log, [{ seq: m.seq, event: m.event, at: m.at }]);
   }

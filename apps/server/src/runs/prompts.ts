@@ -10,6 +10,11 @@ export const RUN_SYSTEM_PROMPT = [
   'Other commands that need approval are sent to the user, who may allow or deny them. Ask only for what the spec needs. If one is denied, say what you needed and why, then continue without it.',
 ].join('\n');
 
+/** Added to the system prompt when the app ran the repo's setup command before the agent. */
+export function setupDonePrompt(command: string): string {
+  return `Before you started, the app ran the repo's setup command in this worktree and it succeeded: \`${command}\`. Do not run it again.`;
+}
+
 /** First message of an `implement` run, built from the approved spec. */
 export function implementPrompt(key: string, specPath: string, spec: string): string {
   return [

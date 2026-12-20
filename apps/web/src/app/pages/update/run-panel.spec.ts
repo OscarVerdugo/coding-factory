@@ -257,6 +257,96 @@ describe('RunPanel', () => {
     stop.flush(null);
   });
 
+  it('shows the setup command live, with only Stop available', async () => {
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([RUN]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({
+      run: RUN,
+      events: [{ seq: 1, at, event: { type: 'setup.started', command: 'npm ci' } }],
+    });
+
+    const details = () => el.querySelector<HTMLDetailsElement>('details.setup')!;
+    const composer = () => el.querySelector<HTMLTextAreaElement>('#run-message')!;
+    await until(() => {
+      expect(text(details())).toContain('Setup');
+      expect(text(details())).toContain('npm ci');
+      expect(text(details())).toContain('No output yet.');
+    });
+    expect(details().open).toBe(true);
+    expect(details().querySelector('[aria-label="Running"]')).not.toBeNull();
+    expect(button(el, 'Interrupt')!.disabled).toBe(true);
+    expect(composer().disabled).toBe(true);
+    expect(button(el, 'Send')!.disabled).toBe(true);
+    expect(text(el)).toContain('The agent starts when it succeeds.');
+
+    const event = (
+      seq: number | null,
+      e: Extract<WsTopicMessage, { type: 'run.event' }>['event'],
+    ) => live.emit({ type: 'run.event', topic: 'update:5', runId: 9, seq, event: e, at });
+    event(null, { type: 'setup.output', text: 'added 812 ' });
+    event(null, { type: 'setup.output', text: 'packages' });
+    await until(() => expect(text(details())).toContain('added 812 packages'));
+
+    button(el, 'Stop')!.click();
+    (await nextRequest(http, '/api/updates/5/runs/9/stop')).flush(null);
+
+    event(2, {
+      type: 'setup.ended',
+      ok: true,
+      exitCode: 0,
+      durationMs: 12_300,
+      error: null,
+      output: 'added 812 packages in 12s',
+    });
+    await until(() => {
+      expect(details().open).toBe(false);
+      expect(text(details())).toContain('12.3s');
+      expect(details().querySelector('[aria-label="Succeeded"]')).not.toBeNull();
+      expect(button(el, 'Interrupt')!.disabled).toBe(false);
+      expect(composer().disabled).toBe(false);
+    });
+  });
+
+  it('shows a failed setup open after a reload, with its reason and output', async () => {
+    const failed: Run = {
+      ...RUN,
+      status: 'error',
+      endMessage: 'The setup command "npm ci" failed, so the agent did not start.',
+    };
+    fixture.componentRef.setInput('update', UPDATE);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([failed]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({
+      run: failed,
+      events: [
+        { seq: 1, at, event: { type: 'setup.started', command: 'npm ci' } },
+        {
+          seq: 2,
+          at,
+          event: {
+            type: 'setup.ended',
+            ok: false,
+            exitCode: 1,
+            durationMs: 900,
+            error: 'it exited with code 1',
+            output: 'npm error code EUSAGE',
+          },
+        },
+      ],
+    });
+    await until(() => {
+      const details = el.querySelector<HTMLDetailsElement>('details.setup')!;
+      expect(details.open).toBe(true);
+      expect(details.querySelector('[aria-label="Failed"]')).not.toBeNull();
+      expect(text(details)).toContain('900ms');
+      expect(text(details)).toContain('it exited with code 1');
+      expect(text(details)).toContain('npm error code EUSAGE');
+      expect(text(el)).toContain('so the agent did not start');
+      expect(button(el, 'Run again')).toBeDefined();
+    });
+  });
+
   it('asks for permission and sends the answer; "always" names the update', async () => {
     fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
     fixture.detectChanges();

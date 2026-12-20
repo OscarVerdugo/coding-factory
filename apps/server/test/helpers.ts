@@ -24,7 +24,8 @@ export function tempDir(): string {
 }
 
 export function cleanupTemp(): void {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs.splice(0))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 
 function git(cwd: string, args: string[]): string {
@@ -73,7 +74,7 @@ export async function makeApp(
   claudeExec?: ExecFn,
   driver: AgentDriver = new FakeDriver({ lines: loadFixture('text-only') }),
   dbPath = ':memory:',
-  extra: { permissionTimeoutMs?: number } = {},
+  extra: { permissionTimeoutMs?: number; setupTimeoutMs?: number } = {},
 ): Promise<TestApp> {
   const { db, close } = openDb({ path: dbPath, ownerName: 'tester' });
   const app = await buildApp({

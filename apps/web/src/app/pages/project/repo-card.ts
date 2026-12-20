@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import type { Repo, RepoStatus } from '@factory/shared';
 import {
   LucideArrowDown,
@@ -6,22 +16,28 @@ import {
   LucideCircleAlert,
   LucideFolderGit2,
   LucideGitBranch,
+  LucidePencil,
   LucideTrash2,
 } from '@lucide/angular';
+import { ApiService, errorMessage } from '../../core/api.service';
 import { UiButton } from '../../ui/button';
+import { UiField } from '../../ui/field';
+import { ToastService } from '../../ui/toast';
 
 type RepoState = { label: string; tone: 'ok' | 'warn' | 'danger' };
 
-/** One repo tile: where it lives, which branch it is on and what changed. */
+/** One repo tile: where it lives, which branch it is on, what changed and its setup command. */
 @Component({
   selector: 'app-repo-card',
   imports: [
     UiButton,
+    UiField,
     LucideArrowDown,
     LucideArrowUp,
     LucideCircleAlert,
     LucideFolderGit2,
     LucideGitBranch,
+    LucidePencil,
     LucideTrash2,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -97,6 +113,65 @@ type RepoState = { label: string; tone: 'ok' | 'warn' | 'danger' };
         <span class="skeleton" style="width: 70%"></span>
       </div>
       <p class="cdk-visually-hidden" role="status">Reading git status…</p>
+    }
+
+    @if (editing()) {
+      <form class="setup" (submit)="saveSetup($event)">
+        <ui-field
+          label="Setup command"
+          [for]="setupId()"
+          hint="Runs in each new worktree before the agent, for example npm ci. Only use it with repos you trust: npm ci also runs the repo's install scripts. Leave it empty for none."
+          [error]="setupError()"
+        >
+          <input
+            #setupInput
+            class="input mono"
+            [id]="setupId()"
+            [attr.aria-describedby]="setupId() + '-msg'"
+            [attr.aria-invalid]="setupError() !== null || null"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="repo().setupCommand ?? ''"
+            (input)="setupError.set(null)"
+            (keydown.escape)="closeSetup()"
+          />
+        </ui-field>
+        <div class="setup__actions">
+          <button
+            ui-button
+            variant="ghost"
+            size="sm"
+            type="button"
+            [disabled]="saving()"
+            (click)="closeSetup()"
+          >
+            Cancel
+          </button>
+          <button ui-button size="sm" type="submit" [loading]="saving()">Save</button>
+        </div>
+      </form>
+    } @else {
+      <div class="setup setup--view">
+        <span class="setup__label">Setup</span>
+        @if (repo().setupCommand; as command) {
+          <span class="mono setup__command">{{ command }}</span>
+        } @else {
+          <span class="subtle setup__command">none</span>
+        }
+        <button
+          ui-button
+          variant="ghost"
+          size="sm"
+          icon
+          type="button"
+          class="setup__edit"
+          [attr.aria-label]="'Edit the setup command of ' + repo().name"
+          title="Edit setup command"
+          (click)="editSetup()"
+        >
+          <svg lucidePencil [size]="14" aria-hidden="true"></svg>
+        </button>
+      </div>
     }
   `,
   host: { class: 'repo' },
@@ -179,6 +254,35 @@ type RepoState = { label: string; tone: 'ok' | 'warn' | 'danger' };
     .repo__error {
       margin-top: var(--space-2);
     }
+    .setup {
+      display: grid;
+      gap: var(--space-2);
+      min-width: 0;
+      margin-top: var(--space-1);
+      padding-top: var(--space-2);
+      border-top: 1px solid var(--border);
+      font-size: var(--text-sm);
+    }
+    .setup--view {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+    }
+    .setup__label {
+      color: var(--text-muted);
+    }
+    .setup__command {
+      text-align: right;
+      font-size: var(--text-xs);
+      overflow-wrap: anywhere;
+    }
+    .setup__edit {
+      margin-right: calc(var(--space-2) * -1);
+    }
+    .setup__actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--space-2);
+    }
   `,
 })
 export class RepoCard {
@@ -186,6 +290,18 @@ export class RepoCard {
   readonly status = input<RepoStatus | null>(null);
   readonly statusError = input<string | null>(null);
   readonly remove = output<void>();
+  /** The repo as the server saved it. */
+  readonly updated = output<Repo>();
+
+  private readonly api = inject(ApiService);
+  private readonly toast = inject(ToastService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly setupInput = viewChild<ElementRef<HTMLInputElement>>('setupInput');
+
+  protected readonly editing = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly setupError = signal<string | null>(null);
+  protected readonly setupId = computed(() => `setup-${this.repo().id}`);
 
   protected readonly state = computed<RepoState | null>(() => {
     const s = this.status();
@@ -194,4 +310,43 @@ export class RepoCard {
     if (s.clean) return { label: 'Clean', tone: 'ok' };
     return { label: 'Changes', tone: 'warn' };
   });
+
+  protected editSetup(): void {
+    this.setupError.set(null);
+    this.editing.set(true);
+    setTimeout(() => this.setupInput()?.nativeElement.select());
+  }
+
+  protected closeSetup(): void {
+    if (this.saving()) return;
+    this.editing.set(false);
+    // Keep the keyboard where it was: the form that had the focus is gone.
+    setTimeout(() =>
+      this.host.nativeElement.querySelector<HTMLButtonElement>('.setup__edit')?.focus(),
+    );
+  }
+
+  protected async saveSetup(event: Event): Promise<void> {
+    event.preventDefault();
+    const input = this.setupInput()?.nativeElement;
+    if (!input || this.saving()) return;
+    this.saving.set(true);
+    this.setupError.set(null);
+    try {
+      const repo = await this.api.updateRepo(this.repo().id, {
+        setupCommand: input.value.trim() === '' ? null : input.value,
+      });
+      this.updated.emit(repo);
+      this.saving.set(false);
+      this.closeSetup();
+      this.toast.success(
+        repo.setupCommand !== null ? 'Setup command saved' : 'Setup command cleared',
+        repo.setupCommand !== null ? `${repo.name} · ${repo.setupCommand}` : repo.name,
+      );
+    } catch (error) {
+      this.setupError.set(errorMessage(error));
+    } finally {
+      this.saving.set(false);
+    }
+  }
 }

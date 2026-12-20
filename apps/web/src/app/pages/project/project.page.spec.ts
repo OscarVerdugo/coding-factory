@@ -19,6 +19,7 @@ const DETAIL: ProjectDetail = {
       name: 'api',
       path: 'C:\\projects\\api',
       baseBranch: 'main',
+      setupCommand: null,
       createdAt: '2026-12-16T00:00:00.000Z',
     },
   ],
@@ -91,6 +92,70 @@ describe('ProjectPage', () => {
       expect(text).toMatch(/Spec\s*1\s*VBA-1\s*High risk\s*Book by phone/);
       expect(text).toContain('Show discarded (1)');
     });
+    fixture.destroy();
+  });
+
+  it('edits and clears the setup command, showing a refusal next to the field', async () => {
+    const fixture = TestBed.createComponent(ProjectPage);
+    const el = fixture.nativeElement as HTMLElement;
+    fixture.componentRef.setInput('id', 3);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/projects/3')).flush(DETAIL);
+    (await nextRequest(http, '/api/projects/3/updates')).flush([]);
+    (await nextRequest(http, '/api/repos/11/status')).flush(STATUS);
+
+    const card = () => el.querySelector<HTMLElement>('app-repo-card')!;
+    const input = () => card().querySelector<HTMLInputElement>('#setup-11');
+    const until = (check: () => void) =>
+      vi.waitFor(() => {
+        fixture.detectChanges();
+        check();
+      });
+    const edit = async () => {
+      card().querySelector<HTMLButtonElement>('.setup__edit')!.click();
+      await until(() => expect(input()).not.toBeNull());
+    };
+    const save = async (value: string) => {
+      input()!.value = value;
+      input()!.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      card().querySelector<HTMLButtonElement>('button[type=submit]')!.click();
+      const request = await nextRequest(http, '/api/repos/11');
+      expect(request.request.method).toBe('PATCH');
+      return request;
+    };
+    const repo = DETAIL.repos[0]!;
+
+    await until(() => expect(card()?.textContent).toMatch(/Setup\s*none/));
+    await edit();
+    expect(card().textContent).toContain("npm ci also runs the repo's install scripts");
+    (await save('npm ci && x')).flush(
+      { error: 'bad_request', message: 'Shell operators are not allowed: &&' },
+      { status: 400, statusText: 'Bad Request' },
+    );
+    await until(() =>
+      expect(card().querySelector('#setup-11-msg')?.textContent).toContain(
+        'Shell operators are not allowed: &&',
+      ),
+    );
+    expect(input()!.value).toBe('npm ci && x');
+
+    const saved = await save('npm ci');
+    expect(saved.request.body).toEqual({ setupCommand: 'npm ci' });
+    saved.flush({ ...repo, setupCommand: 'npm ci' });
+    await until(() => {
+      expect(input()).toBeNull();
+      expect(card().querySelector('.setup__command')?.textContent).toBe('npm ci');
+    });
+
+    await edit();
+    expect(input()!.value).toBe('npm ci');
+    const cleared = await save('  ');
+    expect(cleared.request.body).toEqual({ setupCommand: null });
+    cleared.flush(repo);
+    await until(() => expect(card().textContent).toMatch(/Setup\s*none/));
+    // The card took the saved value; the project was not loaded again.
+    http.expectNone('/api/projects/3');
     fixture.destroy();
   });
 

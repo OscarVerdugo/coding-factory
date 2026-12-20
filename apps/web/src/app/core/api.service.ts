@@ -30,6 +30,7 @@ import type {
   RunDetail,
   SpecDraftResponse,
   Settings,
+  UpdateRepoRequest,
   UpdateSettingsRequest,
 } from '@factory/shared';
 import { firstValueFrom } from 'rxjs';
@@ -65,6 +66,10 @@ export class ApiService {
 
   removeRepo(id: number): Promise<void> {
     return firstValueFrom(this.http.delete<void>(`/api/repos/${id}`));
+  }
+
+  updateRepo(id: number, body: UpdateRepoRequest): Promise<Repo> {
+    return firstValueFrom(this.http.patch<Repo>(`/api/repos/${id}`, body));
   }
 
   repoStatus(id: number): Promise<RepoStatus> {
