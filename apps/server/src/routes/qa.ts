@@ -11,7 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import type { Db } from '../db';
-import { diffFiles, headTree, mergeBase } from '../git/update-git';
+import { diffFiles, mergeBase } from '../git/update-git';
 import { HttpError, parseInput } from '../http/errors';
 import {
   QA_ALLOWED_TOOLS,
@@ -20,6 +20,7 @@ import {
   RUN_DISALLOWED_TOOLS,
 } from '../runs/permissions';
 import { readOnlyProfile, sessionProfile } from '../runs/profile';
+import { refuseBusyRepos, runScope, withScope } from '../runs/scope';
 import {
   QA_SYSTEM_PROMPT,
   RUN_SYSTEM_PROMPT,
@@ -41,7 +42,14 @@ import {
   setQaItem,
   toQaItem,
 } from '../services/qa';
-import { findUpdate, readSpec, setUpdate, toUpdate } from '../services/updates';
+import {
+  codeHash,
+  findUpdate,
+  readSpec,
+  setUpdate,
+  toUpdate,
+  updateTargets,
+} from '../services/updates';
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
 const ItemParams = IdParams.extend({ itemId: z.coerce.number().int().positive() });
@@ -124,31 +132,35 @@ export async function startQaGen(
   userId: number,
   { update, repo }: Found,
 ): Promise<Run> {
-  if (runs.isRepoBusy(repo.id)) {
-    throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
-  }
+  refuseBusyRepos(db, runs, update, repo);
   const worktree = update.worktreePath!;
   const spec = await readSpec(update);
   const base = await mergeBase(worktree, repo.baseBranch);
   const files = (await diffFiles(worktree, base)).map((file) => file.path);
   const settings = getSettings(db, userId);
   const id = update.id;
+  const scope = runScope(db, userId, update, repo);
   const run = runs.start({
     userId,
     updateId: id,
     repoId: repo.id,
+    linkedRepoIds: scope.linkedRepoIds,
     kind: 'qa_gen',
     input: {
       cwd: worktree,
-      prompt: qaGenPrompt({
-        key: update.key,
-        title: update.title,
-        baseBranch: repo.baseBranch,
-        mergeBase: base,
-        files,
-        specPath: update.specPath!,
-        spec: spec.content,
-      }),
+      additionalDirs: scope.additionalDirs,
+      prompt: withScope(
+        qaGenPrompt({
+          key: update.key,
+          title: update.title,
+          baseBranch: repo.baseBranch,
+          mergeBase: base,
+          files,
+          specPath: update.specPath!,
+          spec: spec.content,
+        }),
+        scope,
+      ),
       permissionMode: 'plan',
       appendSystemPrompt: QA_SYSTEM_PROMPT,
       allowedTools: QA_ALLOWED_TOOLS,
@@ -203,7 +215,7 @@ export async function qaRoutes(
     return { owner, id, ...findUpdate(db, owner.id, id) };
   }
 
-  async function checklist(update: Found['update']): Promise<QaChecklist> {
+  async function checklist(update: Found['update'], repo: Found['repo']): Promise<QaChecklist> {
     const worktree = update.worktreePath;
     // Once merged, the checklist is what was merged; the worktree is gone or being deleted.
     const current =
@@ -212,7 +224,7 @@ export async function qaRoutes(
       !existsSync(worktree) ||
       update.diffHashQa === null
         ? true
-        : (await headTree(worktree).catch(() => null)) === update.diffHashQa;
+        : (await codeHash(updateTargets(db, update, repo)).catch(() => null)) === update.diffHashQa;
     const items = listQa(db, update.id).map(toQaItem);
     return {
       items,
@@ -224,7 +236,7 @@ export async function qaRoutes(
 
   async function state(id: number): Promise<QaState> {
     const { update, repo } = findUpdate(db, getOwner(db).id, id);
-    return { checklist: await checklist(update), update: toUpdate(update, repo) };
+    return { checklist: await checklist(update, repo), update: toUpdate(db, update, repo) };
   }
 
   /** The checklist can change: the update is in QA and no agent is working on it. */
@@ -251,8 +263,8 @@ export async function qaRoutes(
   }
 
   app.get('/api/updates/:id/qa', async (request): Promise<QaChecklist> => {
-    const { update } = load(request.params);
-    return checklist(update);
+    const { update, repo } = load(request.params);
+    return checklist(update, repo);
   });
 
   app.post('/api/updates/:id/qa/items', async (request, reply) => {
@@ -294,7 +306,7 @@ export async function qaRoutes(
     const { status, note } = parseInput(QaResultRequest, request.body);
     editable(found);
     findQaItem(db, found.id, itemId);
-    if (!(await checklist(found.update)).current) {
+    if (!(await checklist(found.update, found.repo)).current) {
       throw new HttpError(
         'conflict',
         'The code changed since QA started. Approve it again from the Diff tab, then check it.',
@@ -330,7 +342,7 @@ export async function qaRoutes(
     clearQa(db, found.id);
     const row = setUpdate(db, found.id, { state: 'qa' });
     audit(db, found.owner.id, 'run.start', `update:${found.id}`, { runId: run.id, kind: run.kind });
-    const body: QaRunResponse = { run, update: toUpdate(row, found.repo) };
+    const body: QaRunResponse = { run, update: toUpdate(db, row, found.repo) };
     return reply.code(201).send(body);
   });
 
@@ -344,25 +356,29 @@ export async function qaRoutes(
     editable(found);
     const failed = listQa(db, id).filter((row) => row.status === 'failed');
     if (failed.length === 0) throw new HttpError('conflict', 'No check has failed.');
-    if (runs.isRepoBusy(repo.id)) {
-      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
-    }
+    refuseBusyRepos(db, runs, update, repo);
     const sessionId = runs.lastSession(id);
     const spec = sessionId === null ? await readSpec(update) : null;
     const settings = getSettings(db, owner.id);
+    const scope = runScope(db, owner.id, update, repo);
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
+      linkedRepoIds: scope.linkedRepoIds,
       kind: 'fix',
       ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: qaFixPrompt(
-          update.key,
-          failed,
-          !separateQa(update),
-          spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
+        additionalDirs: scope.additionalDirs,
+        prompt: withScope(
+          qaFixPrompt(
+            update.key,
+            failed,
+            !separateQa(update),
+            spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
+          ),
+          scope,
         ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
@@ -384,7 +400,7 @@ export async function qaRoutes(
       resumed: sessionId !== null,
       items: failed.map((item) => item.id),
     });
-    const body: QaRunResponse = { run, update: toUpdate(row, repo) };
+    const body: QaRunResponse = { run, update: toUpdate(db, row, repo) };
     return reply.code(201).send(body);
   });
 }

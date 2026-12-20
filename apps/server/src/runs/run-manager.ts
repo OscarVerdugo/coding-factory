@@ -39,16 +39,26 @@ export function toRun(row: RunRow): Run {
   };
 }
 
+/** A setup command and the worktree it runs in. */
+export interface SetupStep {
+  command: string;
+  cwd: string;
+}
+
 export interface StartRunParams {
   userId: number;
   updateId: number;
-  /** One run per repo at a time in v0.1 (design-v0.1 §1). */
+  /** One run per repo at a time in v0.1 (design-v0.1 §1). The main repo of the update. */
   repoId: number;
+  /** The update's linked repos (ADR 0011): busy too while the run lasts. */
+  linkedRepoIds?: readonly number[];
   kind: RunKind;
   input: StartRunInput;
   resumeSessionId?: string;
   /** Runs in `input.cwd` before the agent, which starts only if it succeeds (ADR 0009). */
   setupCommand?: string;
+  /** Setup commands of linked repos, each in its own worktree, after the main one. */
+  linkedSetups?: readonly SetupStep[];
   /**
    * Called once when the run ends, before the run row is final. Applies the update's next
    * state. May return a message for the user that replaces the default end message.
@@ -74,7 +84,8 @@ interface ActiveRun {
   runId: number;
   userId: number;
   updateId: number;
-  repoId: number;
+  /** Every repo the run works in. */
+  repoIds: readonly number[];
   /** Null while the setup command runs, and if it fails. */
   handle: RunHandle | null;
   setup: SetupHandle | null;
@@ -145,13 +156,15 @@ export class RunManager {
     return [...this.active.values()].some((run) => run.updateId === updateId);
   }
 
-  isRepoBusy(repoId: number): boolean {
-    return [...this.active.values()].some((run) => run.repoId === repoId);
+  /** Whether a run is working in any of these repos. */
+  isRepoBusy(repoIds: number | readonly number[]): boolean {
+    const ids = typeof repoIds === 'number' ? [repoIds] : repoIds;
+    return [...this.active.values()].some((run) => run.repoIds.some((id) => ids.includes(id)));
   }
 
   /** Returns before the run can end, so the caller can set the update's state after it. */
   start(params: StartRunParams): Run {
-    if (this.isRepoBusy(params.repoId)) {
+    if (this.isRepoBusy(repoIdsOf(params))) {
       throw new HttpError('conflict', 'Another run is already working in this repo.');
     }
     const row = this.db
@@ -168,8 +181,8 @@ export class RunManager {
       runId: row.id,
       userId: params.userId,
       updateId: params.updateId,
-      repoId: params.repoId,
-      handle: params.setupCommand === undefined ? this.startAgent(params) : null,
+      repoIds: repoIdsOf(params),
+      handle: setupSteps(params).length === 0 ? this.startAgent(params) : null,
       setup: null,
       stopRequested: false,
       setupFailure: null,
@@ -420,52 +433,64 @@ export class RunManager {
   }
 
   /**
-   * Runs the setup command and then starts the agent. Returns null when the agent started,
-   * or the end of the run when it must not start.
+   * Runs the setup commands, one after the other, and then starts the agent. Returns null
+   * when the agent started, or the end of the run when it must not start.
    */
   private async setUp(
     active: ActiveRun,
     params: StartRunParams,
-    command: string,
+    steps: readonly SetupStep[],
   ): Promise<RunEventOf<'run.ended'> | null> {
-    this.record(active, { type: 'setup.started', command });
-    active.setup = startSetup({
-      command,
-      cwd: params.input.cwd,
-      timeoutMs: this.setupTimeoutMs,
-      onOutput: (text) =>
-        this.publishEvent(active, null, { type: 'setup.output', text }, this.now()),
-    });
-    const result = await active.setup.finished;
-    this.record(active, { type: 'setup.ended', ...result });
-    const { ok, exitCode, durationMs } = result;
-    this.auditRun(active.userId, active.runId, 'run.setup', { command, ok, exitCode, durationMs });
-
-    if (ok && !active.stopRequested) {
-      active.handle = this.startAgent({
-        ...params,
-        input: {
-          ...params.input,
-          // Not in the system prompt: a resumed session keeps the one it started with.
-          prompt: `${params.input.prompt}\n\n${setupDonePrompt(command)}`,
-        },
+    let durationMs = 0;
+    for (const { command, cwd } of steps) {
+      this.record(active, { type: 'setup.started', command });
+      active.setup = startSetup({
+        command,
+        cwd,
+        timeoutMs: this.setupTimeoutMs,
+        onOutput: (text) =>
+          this.publishEvent(active, null, { type: 'setup.output', text }, this.now()),
       });
-      return null;
+      const result = await active.setup.finished;
+      this.record(active, { type: 'setup.ended', ...result });
+      const { ok, exitCode } = result;
+      durationMs += result.durationMs;
+      this.auditRun(active.userId, active.runId, 'run.setup', {
+        command,
+        ok,
+        exitCode,
+        durationMs: result.durationMs,
+        ...(cwd !== params.input.cwd ? { cwd } : {}),
+      });
+      if (ok && !active.stopRequested) continue;
+      if (!active.stopRequested) {
+        active.setupFailure = `The setup command "${command}" failed, so the agent did not start: ${result.error}.`;
+      }
+      const ended: RunEventOf<'run.ended'> = {
+        type: 'run.ended',
+        reason: active.stopRequested ? 'stopped' : 'error',
+        costUsdEstimate: 0,
+        durationMs,
+        numTurns: 0,
+        exitCode: null,
+        error: active.setupFailure,
+      };
+      this.record(active, ended);
+      return ended;
     }
-    if (!active.stopRequested) {
-      active.setupFailure = `The setup command "${command}" failed, so the agent did not start: ${result.error}.`;
-    }
-    const ended: RunEventOf<'run.ended'> = {
-      type: 'run.ended',
-      reason: active.stopRequested ? 'stopped' : 'error',
-      costUsdEstimate: 0,
-      durationMs,
-      numTurns: 0,
-      exitCode: null,
-      error: active.setupFailure,
-    };
-    this.record(active, ended);
-    return ended;
+
+    const done = steps.map(({ command, cwd }) =>
+      setupDonePrompt(command, cwd === params.input.cwd ? undefined : cwd),
+    );
+    active.handle = this.startAgent({
+      ...params,
+      input: {
+        ...params.input,
+        // Not in the system prompt: a resumed session keeps the one it started with.
+        prompt: [params.input.prompt, ...done].join('\n\n'),
+      },
+    });
+    return null;
   }
 
   /** Stores an event that the server made itself, and sends it live. */
@@ -497,8 +522,9 @@ export class RunManager {
   private async consume(active: ActiveRun, params: StartRunParams): Promise<void> {
     let ended: Extract<RunEvent, { type: 'run.ended' }> | null = null;
     try {
-      if (params.setupCommand !== undefined) {
-        ended = await this.setUp(active, params, params.setupCommand);
+      const steps = setupSteps(params);
+      if (steps.length > 0) {
+        ended = await this.setUp(active, params, steps);
       }
       for await (const output of active.handle?.output ?? []) {
         const at = this.now();
@@ -655,4 +681,18 @@ export class RunManager {
       .values({ userId, actor: `run:${runId}`, action, target: `run:${runId}`, details })
       .run();
   }
+}
+
+function repoIdsOf(params: StartRunParams): number[] {
+  return [params.repoId, ...(params.linkedRepoIds ?? [])];
+}
+
+/** The setup commands of a run: the main repo's first, in `input.cwd`. */
+function setupSteps(params: StartRunParams): SetupStep[] {
+  return [
+    ...(params.setupCommand !== undefined
+      ? [{ command: params.setupCommand, cwd: params.input.cwd }]
+      : []),
+    ...(params.linkedSetups ?? []),
+  ];
 }

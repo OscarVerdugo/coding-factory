@@ -15,6 +15,8 @@ import type {
   UpdateDiff,
   UpdateMetrics,
   AddRepoRequest,
+  ScanReposRequest,
+  ScanReposResponse,
   ApiError,
   AddSkillRequest,
   Chat,
@@ -74,6 +76,13 @@ export class ApiService {
 
   addRepo(projectId: number, body: AddRepoRequest): Promise<Repo> {
     return firstValueFrom(this.http.post<Repo>(`/api/projects/${projectId}/repos`, body));
+  }
+
+  /** Adds every git repo directly inside a folder. */
+  scanRepos(projectId: number, body: ScanReposRequest): Promise<ScanReposResponse> {
+    return firstValueFrom(
+      this.http.post<ScanReposResponse>(`/api/projects/${projectId}/repos/scan`, body),
+    );
   }
 
   removeRepo(id: number): Promise<void> {
@@ -259,18 +268,25 @@ export class ApiService {
     );
   }
 
-  getDiff(updateId: number): Promise<UpdateDiff> {
-    return firstValueFrom(this.http.get<UpdateDiff>(`/api/updates/${updateId}/diff`));
-  }
-
-  getDiffFile(updateId: number, path: string): Promise<DiffFileContent> {
+  /** `repoId`: a linked repo of the update (ADR 0011). Undefined = the main repo. */
+  getDiff(updateId: number, repoId?: number): Promise<UpdateDiff> {
     return firstValueFrom(
-      this.http.get<DiffFileContent>(`/api/updates/${updateId}/diff/file`, { params: { path } }),
+      this.http.get<UpdateDiff>(`/api/updates/${updateId}/diff`, { params: repoParams(repoId) }),
     );
   }
 
-  getGitSummary(updateId: number): Promise<GitSummary> {
-    return firstValueFrom(this.http.get<GitSummary>(`/api/updates/${updateId}/git`));
+  getDiffFile(updateId: number, path: string, repoId?: number): Promise<DiffFileContent> {
+    return firstValueFrom(
+      this.http.get<DiffFileContent>(`/api/updates/${updateId}/diff/file`, {
+        params: { path, ...repoParams(repoId) },
+      }),
+    );
+  }
+
+  getGitSummary(updateId: number, repoId?: number): Promise<GitSummary> {
+    return firstValueFrom(
+      this.http.get<GitSummary>(`/api/updates/${updateId}/git`, { params: repoParams(repoId) }),
+    );
   }
 
   commit(updateId: number, message: string): Promise<Update> {
@@ -293,10 +309,9 @@ export class ApiService {
     );
   }
 
-  push(updateId: number, target: PushRequest['target']): Promise<GitSummary> {
-    return firstValueFrom(
-      this.http.post<GitSummary>(`/api/updates/${updateId}/push`, { target } satisfies PushRequest),
-    );
+  push(updateId: number, target: PushRequest['target'], repoId?: number): Promise<GitSummary> {
+    const body: PushRequest = repoId === undefined ? { target } : { target, repoId };
+    return firstValueFrom(this.http.post<GitSummary>(`/api/updates/${updateId}/push`, body));
   }
 
   merge(updateId: number): Promise<Update> {
@@ -380,4 +395,9 @@ export function errorMessage(error: unknown): string {
     return `Request failed (${error.status})`;
   }
   return error instanceof Error ? error.message : 'Unexpected error';
+}
+
+/** Query of the diff and git routes: no `repoId` for the main repo. */
+function repoParams(repoId: number | undefined): Record<string, string> {
+  return repoId === undefined ? {} : { repoId: String(repoId) };
 }

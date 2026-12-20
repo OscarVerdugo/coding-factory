@@ -20,6 +20,7 @@ import {
   SPEC_DISALLOWED_TOOLS,
 } from '../runs/permissions';
 import { sessionProfile } from '../runs/profile';
+import { refuseBusyRepos, runScope, withScope } from '../runs/scope';
 import {
   RUN_SYSTEM_PROMPT,
   continuePrompt,
@@ -98,30 +99,35 @@ export async function runRoutes(
         'The spec changed on disk since it was approved. Review and approve it again.',
       );
     }
-    if (runs.isRepoBusy(repo.id)) {
-      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
-    }
+    refuseBusyRepos(db, runs, update, repo);
 
     const settings = getSettings(db, owner.id);
     const unfinished = fresh ? null : unfinishedSession(runs.listRuns(id));
     const sessionId =
       unfinished ?? (fresh || runs.lastSession(id) !== null ? null : runs.warmDraftSession(id));
+    const scope = runScope(db, owner.id, update, repo);
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
+      linkedRepoIds: scope.linkedRepoIds,
       kind: 'implement',
       ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       ...(repo.setupCommand !== null && runs.lastSession(id) === null
         ? { setupCommand: repo.setupCommand }
         : {}),
+      ...(runs.lastSession(id) === null ? { linkedSetups: scope.linkedSetups } : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: (unfinished !== null ? continuePrompt : implementPrompt)(
-          update.key,
-          update.specPath!,
-          spec.content,
-          !separateQa(update),
+        additionalDirs: scope.additionalDirs,
+        prompt: withScope(
+          (unfinished !== null ? continuePrompt : implementPrompt)(
+            update.key,
+            update.specPath!,
+            spec.content,
+            !separateQa(update),
+          ),
+          scope,
         ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
@@ -168,9 +174,7 @@ export async function runRoutes(
         `${update.key} is ${update.state}. Only a spec draft can be drafted by the agent.`,
       );
     }
-    if (runs.isRepoBusy(repo.id)) {
-      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
-    }
+    refuseBusyRepos(db, runs, update, repo);
     const lastDraft = runs.lastDraft(id);
     if (answer !== undefined && lastDraft === null) {
       throw new HttpError('conflict', `The agent has not drafted the spec of ${update.key} yet.`);
@@ -184,15 +188,18 @@ export async function runRoutes(
 
     const sessionId = answer !== undefined ? runs.warmDraftSession(id) : null;
     const settings = getSettings(db, owner.id);
+    const scope = runScope(db, owner.id, update, repo);
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
+      linkedRepoIds: scope.linkedRepoIds,
       kind: 'spec',
       ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt:
+        additionalDirs: scope.additionalDirs,
+        prompt: withScope(
           answer !== undefined && sessionId !== null
             ? specReplyPrompt(update.specPath!, answer)
             : specDraftPrompt(
@@ -205,6 +212,8 @@ export async function runRoutes(
                   ? { questions: draftQuestions(runs, lastDraft!.id), reply: answer }
                   : undefined,
               ),
+          scope,
+        ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: SPEC_ALLOWED_TOOLS,
@@ -232,7 +241,7 @@ export async function runRoutes(
       kind: run.kind,
       resumed: sessionId !== null,
     });
-    return reply.code(201).send({ run, update: toUpdate(update, repo) });
+    return reply.code(201).send({ run, update: toUpdate(db, update, repo) });
   });
 
   /**
@@ -250,25 +259,29 @@ export async function runRoutes(
         `${update.key} is ${update.state}. Only an update in review can get changes.`,
       );
     }
-    if (runs.isRepoBusy(repo.id)) {
-      throw new HttpError('conflict', `Another run is already working in ${repo.name}.`);
-    }
+    refuseBusyRepos(db, runs, update, repo);
     const sessionId = runs.lastSession(id);
     const spec = sessionId === null ? await readSpec(update) : null;
     const settings = getSettings(db, owner.id);
+    const scope = runScope(db, owner.id, update, repo);
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
+      linkedRepoIds: scope.linkedRepoIds,
       kind: 'fix',
       ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: fixPrompt(
-          update.key,
-          comment,
-          !separateQa(update),
-          spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
+        additionalDirs: scope.additionalDirs,
+        prompt: withScope(
+          fixPrompt(
+            update.key,
+            comment,
+            !separateQa(update),
+            spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
+          ),
+          scope,
         ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,

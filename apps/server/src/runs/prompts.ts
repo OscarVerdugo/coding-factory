@@ -16,8 +16,12 @@ export const RUN_SYSTEM_PROMPT = [
 ].join('\n');
 
 /** Added to the first message when the app ran the repo's setup command before the agent. */
-export function setupDonePrompt(command: string): string {
-  return `Before you started, the app ran the repo's setup command in this worktree and it succeeded: \`${command}\`. Do not run it again.`;
+export function setupDonePrompt(command: string, worktree?: string): string {
+  const where =
+    worktree === undefined
+      ? "the repo's setup command in this worktree"
+      : `the setup command of the linked worktree ${worktree}`;
+  return `Before you started, the app ran ${where} and it succeeded: \`${command}\`. Do not run it again.`;
 }
 
 const QA_RULES = [
@@ -271,5 +275,21 @@ export function qaFixPrompt(
           '</spec>',
         ]
       : []),
+  ].join('\n');
+}
+
+/**
+ * Added to every prompt of a multi-repo update (ADR 0011): the linked repos the agent can
+ * reach with `--add-dir`, each with its worktree on the update's branch.
+ */
+export function linkedReposPrompt(
+  branch: string,
+  linked: readonly { name: string; worktreePath: string }[],
+): string {
+  const lines = linked.map((repo) => `- ${repo.name}: ${repo.worktreePath}`);
+  return [
+    `This update also touches other repos. Each has its own worktree on the branch ${branch}, and you can read and edit them:`,
+    ...lines,
+    'Make the changes each repo needs in its own worktree. Commands such as tests run in the worktree of the repo they belong to.',
   ].join('\n');
 }

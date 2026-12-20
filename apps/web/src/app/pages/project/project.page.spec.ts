@@ -2,9 +2,16 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { ProjectDetail, RepoStatus, UpdateListItem } from '@factory/shared';
+import type {
+  FsListResponse,
+  ProjectDetail,
+  RepoStatus,
+  ScanReposResponse,
+  UpdateListItem,
+} from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
 import { LiveService } from '../../core/live.service';
+import { ToastService } from '../../ui/toast';
 import { ProjectPage } from './project.page';
 
 const DETAIL: ProjectDetail = {
@@ -55,6 +62,7 @@ const UPDATE: UpdateListItem = {
   baseBranch: 'main',
   worktreePath: 'C:\\wt\\11\\VBA-1',
   specPath: 'specs/VBA-1.md',
+  linkedRepos: [],
   createdAt: '2026-12-16T00:00:00.000Z',
   updatedAt: '2026-12-16T00:00:00.000Z',
   costUsdEstimate: 0.27,
@@ -311,6 +319,61 @@ describe('ProjectPage', () => {
       expect(text).toContain('Other project');
       expect(text).not.toContain('Voice booking agent');
     });
+    fixture.destroy();
+  });
+
+  it('adds the repos inside a folder picked in the folder picker', async () => {
+    const toast = TestBed.inject(ToastService);
+    const success = vi.spyOn(toast, 'success');
+    const fixture = TestBed.createComponent(ProjectPage);
+    fixture.componentRef.setInput('id', 3);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/projects/3')).flush(DETAIL);
+    (await nextRequest(http, '/api/projects/3/updates')).flush([]);
+    (await nextRequest(http, '/api/repos/11/status')).flush(STATUS);
+
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      const add = [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Add repo'),
+      );
+      if (!add) throw new Error('No Add repo button');
+      add.click();
+    });
+    (await nextRequest(http, (r) => r.url === '/api/fs/list' && !r.params.has('path'))).flush({
+      path: 'C:\\projects\\acme-shop',
+      parent: null,
+      isGitRepo: false,
+      truncated: false,
+      entries: [
+        { name: 'api', path: 'C:\\projects\\acme-shop\\api', isGitRepo: true },
+        { name: 'web', path: 'C:\\projects\\acme-shop\\web', isGitRepo: true },
+      ],
+    } satisfies FsListResponse);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      const add = [...document.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Add 2 repos in this folder'),
+      );
+      if (!add) throw new Error('No folder button');
+      add.click();
+    });
+
+    const scan = await nextRequest(http, '/api/projects/3/repos/scan');
+    expect(scan.request.body).toEqual({ path: 'C:\\projects\\acme-shop' });
+    const web = { ...DETAIL.repos[0]!, id: 12, name: 'web', path: 'C:\\projects\\acme-shop\\web' };
+    scan.flush({
+      added: [web],
+      skipped: [{ path: 'C:\\projects\\acme-shop\\api', reason: 'already in the project' }],
+    } satisfies ScanReposResponse);
+    (await nextRequest(http, '/api/projects/3')).flush({
+      ...DETAIL,
+      repos: [...DETAIL.repos, web],
+    });
+    (await nextRequest(http, '/api/projects/3/updates')).flush([]);
+    (await nextRequest(http, '/api/repos/11/status')).flush(STATUS);
+    (await nextRequest(http, '/api/repos/12/status')).flush({ ...STATUS, repoId: 12 });
+    await vi.waitFor(() => expect(success).toHaveBeenCalledWith('Repo added', 'web · 1 skipped'));
     fixture.destroy();
   });
 });

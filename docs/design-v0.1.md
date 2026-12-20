@@ -4,14 +4,14 @@ Status: draft for review (2026-12-16).
 
 ## 1. Goal
 
-Take **one update** from idea to merge **without opening a terminal**. The update is a small change, described by a spec, in one repo.
+Take **one update** from idea to merge **without opening a terminal**. The update is a small change, described by a spec, in one repo or, since CF-7, in a main repo plus linked repos of the same project (ADR 0011).
 
 Done for v0.1 means:
 - The author uses the app for their daily work on at least one real project.
 - The remaining v0.1 milestones are built through the app itself (dogfooding, §9 M7).
 
 ### Non-goals for v0.1
-- Rules module, agent catalog, pipelines and an orchestrator chat with tools. Those are v0.2. In v0.1 the repo's own `CLAUDE.md` and `.claude/` files are used as they are. Project skills (ADR 0011) and a read-only chat (ADR 0012) were added to v0.1 on 2026-12-20.
+- Rules module, agent catalog, pipelines and an orchestrator chat with tools. Those are v0.2. In v0.1 the repo's own `CLAUDE.md` and `.claude/` files are used as they are. Project skills (ADR 0012) and a read-only chat (ADR 0013) were added to v0.1 on 2026-12-20.
 - Parallel runs (v0.3). The data model allows it, but the UI runs one update per repo at a time.
 - GitHub PRs, checks and reviews (v0.2). v0.1 pushes branches and merges locally.
 - Multi-user, hosting, Agent SDK driver.
@@ -131,7 +131,7 @@ claude -p
   --permission-prompts none                       (spec and qa_gen runs: anything that would prompt is denied)
   --strict-mcp-config --setting-sources project,local   (only the repo's configuration, ADR 0010)
   [--disable-slash-commands]                      (when there are no active skills or commands)
-  [--plugin-dir <folder>]                         (the project's active skills, ADR 0011)
+  [--plugin-dir <folder>]                         (the project's active skills, ADR 0012)
   [--settings <json>]                             (no bundled skills; the repo's skills that are switched off)
   --tools <name>,<name>,...
   --allowedTools <rule> <rule> ...                (one argv element per rule)
@@ -313,7 +313,7 @@ WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` 
 - Child processes only through `execFile`/`spawn` with argument arrays.
 - A repo's setup command runs on the user's machine with the user's rights, and is trusted like the repo: `npm ci` also runs its install scripts. Only the user can set it, from the project page; it is never read from repo files. It is one program name plus plain arguments, checked when saved and again when run. The program is looked up only in absolute `PATH` folders outside the worktree and started by absolute path, never through a shell (ADR 0009). Changes and results go to `audit_log`.
 - Every repo path is resolved with `realpath` and must be inside an allowed root. Worktrees live in the app data folder.
-- A skill is trusted like the repo. The user reads it before adding it, the server checks that it did not change since, and one with links inside is refused. Its `allowed-tools` are shown as a warning; deny rules win over them (ADR 0011). The skills of a repo are read only if they are inside the allowed roots.
+- A skill is trusted like the repo. The user reads it before adding it, the server checks that it did not change since, and one with links inside is refused. Its `allowed-tools` are shown as a warning; deny rules win over them (ADR 0012). The skills of a repo are read only if they are inside the allowed roots.
 - The app never reads Claude credential files and never passes tokens to the agent.
 - Secrets: `.env*` files are denied to agents via repo settings (seed template). Logs redact values that look like keys.
 - Every human action and every permission decision goes to `audit_log`.

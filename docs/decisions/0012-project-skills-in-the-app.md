@@ -1,4 +1,4 @@
-# 0011: Project skills live in the app, and load as a plugin
+# 0012: Project skills live in the app, and load as a plugin
 
 Status: Accepted (2026-12-20). Moves the skills library from v0.2 to v0.1. Extends the lean start of ADR 0010.
 

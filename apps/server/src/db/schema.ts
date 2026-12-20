@@ -124,6 +124,27 @@ export const updates = sqliteTable(
   ],
 );
 
+/**
+ * Other repos an update touches besides its main repo (ADR 0011). Each gets its own branch
+ * and worktree when the spec starts; the agent reaches them through `--add-dir`.
+ */
+export const updateRepos = sqliteTable(
+  'update_repos',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    updateId: integer('update_id')
+      .notNull()
+      .references(() => updates.id, { onDelete: 'cascade' }),
+    repoId: integer('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    branch: text('branch'),
+    worktreePath: text('worktree_path'),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex('update_repos_update_repo').on(table.updateId, table.repoId)],
+);
+
 /** One agent session working on an update (design-v0.1 §8). */
 export const runs = sqliteTable(
   'runs',

@@ -1,5 +1,7 @@
 import {
   AddRepoRequest,
+  ScanReposRequest,
+  type ScanReposResponse,
   CreateProjectRequest,
   UpdateProjectRequest,
   UpdateRepoRequest,
@@ -11,13 +13,14 @@ import {
 } from '@factory/shared';
 import { and, count, eq, isNotNull, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { ChatManager } from '../chats/chat-manager';
 import type { Db } from '../db';
-import { projects, repos, updates } from '../db/schema';
+import { projects, repos, updateRepos, updates } from '../db/schema';
+import { childFolders, MAX_ENTRIES } from '../fs/browser';
 import { resolveInsideRoots } from '../fs/paths';
-import { branchExists, detectBaseBranch, getStatus, isRepoRoot } from '../git/git';
+import { branchExists, detectBaseBranch, getStatus, gitErrorLine, isRepoRoot } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
 import { audit, getOwner, getSettings } from '../services/owner';
 
@@ -25,6 +28,8 @@ const IdParams = z.object({ id: z.coerce.number().int().positive() });
 
 type ProjectRow = typeof projects.$inferSelect;
 type RepoRow = typeof repos.$inferSelect;
+
+const ALREADY_IN_PROJECT = 'This repo is already in the project';
 
 function toProject(row: ProjectRow, repoCount: number): Project {
   return {
@@ -180,6 +185,45 @@ export async function projectRoutes(
     return reply.code(204).send();
   });
 
+  /**
+   * Adds the repo at `path`, already resolved inside the allowed roots. Used by the single
+   * add and by the folder scan.
+   */
+  async function addRepoAt(
+    userId: number,
+    projectId: number,
+    path: string,
+    requestedBase?: string,
+  ): Promise<Repo> {
+    if (!(await isRepoRoot(path))) {
+      throw new HttpError('bad_request', 'Not the top folder of a git repository');
+    }
+    const existing = db
+      .select({ id: repos.id })
+      .from(repos)
+      .where(and(eq(repos.projectId, projectId), eq(repos.path, path)))
+      .get();
+    if (existing) throw new HttpError('conflict', ALREADY_IN_PROJECT);
+
+    let baseBranch: string;
+    if (requestedBase !== undefined) {
+      if (!(await branchExists(path, requestedBase))) {
+        throw new HttpError('bad_request', `Branch ${requestedBase} does not exist in this repo`);
+      }
+      baseBranch = requestedBase;
+    } else {
+      baseBranch = await detectBaseBranch(path);
+    }
+
+    const row = db
+      .insert(repos)
+      .values({ projectId, path, name: basename(path), baseBranch })
+      .returning()
+      .get();
+    audit(db, userId, 'repo.add', `repo:${row.id}`, { projectId, path });
+    return toRepo(row);
+  }
+
   app.post('/api/projects/:id/repos', async (request, reply) => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
@@ -188,33 +232,50 @@ export async function projectRoutes(
 
     const { allowedRoots } = getSettings(db, owner.id);
     const path = resolveInsideRoots(body.path, allowedRoots);
-    if (!(await isRepoRoot(path))) {
-      throw new HttpError('bad_request', 'Not the top folder of a git repository');
-    }
-    const existing = db
-      .select({ id: repos.id })
-      .from(repos)
-      .where(and(eq(repos.projectId, id), eq(repos.path, path)))
-      .get();
-    if (existing) throw new HttpError('conflict', 'This repo is already in the project');
+    const result: Repo = await addRepoAt(owner.id, id, path, body.baseBranch);
+    return reply.code(201).send(result);
+  });
 
-    let baseBranch: string;
-    if (body.baseBranch !== undefined) {
-      if (!(await branchExists(path, body.baseBranch))) {
-        throw new HttpError('bad_request', `Branch ${body.baseBranch} does not exist in this repo`);
+  /**
+   * Adds every git repo directly inside a folder. Only the folder's own children are read,
+   * never deeper, with the same filter as the folder picker.
+   */
+  app.post('/api/projects/:id/repos/scan', async (request, reply) => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const body = parseInput(ScanReposRequest, request.body);
+    findProject(owner.id, id);
+
+    const { allowedRoots } = getSettings(db, owner.id);
+    const folder = resolveInsideRoots(body.path, allowedRoots);
+    const candidates: string[] = [];
+    for (const name of childFolders(folder).slice(0, MAX_ENTRIES)) {
+      let child: string;
+      try {
+        child = resolveInsideRoots(join(folder, name), allowedRoots);
+      } catch {
+        continue;
       }
-      baseBranch = body.baseBranch;
-    } else {
-      baseBranch = await detectBaseBranch(path);
+      if (await isRepoRoot(child)) candidates.push(child);
+    }
+    if (candidates.length === 0) {
+      throw new HttpError('bad_request', 'No git repos directly inside this folder');
     }
 
-    const row = db
-      .insert(repos)
-      .values({ projectId: id, path, name: basename(path), baseBranch })
-      .returning()
-      .get();
-    audit(db, owner.id, 'repo.add', `repo:${row.id}`, { projectId: id, path });
-    const result: Repo = toRepo(row);
+    const result: ScanReposResponse = { added: [], skipped: [] };
+    for (const path of candidates) {
+      try {
+        result.added.push(await addRepoAt(owner.id, id, path));
+      } catch (error) {
+        const reason =
+          error instanceof HttpError
+            ? error.message === ALREADY_IN_PROJECT
+              ? 'already in the project'
+              : error.message
+            : gitErrorLine(error);
+        result.skipped.push({ path, reason });
+      }
+    }
     return reply.code(201).send(result);
   });
 
@@ -253,6 +314,19 @@ export async function projectRoutes(
     const repo = findRepo(owner.id, id);
     assertNoWorktrees(eq(updates.repoId, id), 'This repo');
     assertNoActiveChat(repo.projectId);
+    // A repo linked to another repo's update can have a worktree too.
+    const linked = db
+      .select({ key: updates.key })
+      .from(updateRepos)
+      .innerJoin(updates, eq(updateRepos.updateId, updates.id))
+      .where(and(eq(updateRepos.repoId, id), isNotNull(updateRepos.worktreePath)))
+      .all();
+    if (linked.length > 0) {
+      throw new HttpError(
+        'conflict',
+        `This repo still has worktrees for ${linked.map((u) => u.key).join(', ')}. Discard those updates first.`,
+      );
+    }
     db.delete(repos).where(eq(repos.id, id)).run();
     audit(db, owner.id, 'repo.remove', `repo:${id}`, { path: repo.path });
     return reply.code(204).send();

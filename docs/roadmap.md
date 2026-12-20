@@ -12,8 +12,8 @@ Milestones are defined in [`design-v0.1.md`](design-v0.1.md#13-milestones).
 - Live run view: messages, tool calls, cost, interrupt, permission prompts answered in the UI
 - Diff viewer, branch, commit, push, merge (push and merge behind confirmation)
 - Manual QA checklist generated from spec + diff, blocking merge
-- Read-only chat about a project that can suggest updates (ADR 0012)
-- Project skills: suggest, search, add, switch off (ADR 0011)
+- Read-only chat about a project that can suggest updates (ADR 0013)
+- Project skills: suggest, search, add, switch off (ADR 0012)
 - Dogfooding: the app is used to build its own remaining v0.1 milestones
 
 ## v0.2: rules, agents, skills, orchestrator

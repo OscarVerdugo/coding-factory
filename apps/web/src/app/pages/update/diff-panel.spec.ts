@@ -33,11 +33,14 @@ const UPDATE: Update = {
   baseBranch: 'main',
   worktreePath: 'C:\\data\\worktrees\\11\\BAK-2',
   specPath: 'specs/BAK-2.md',
+  linkedRepos: [],
   createdAt: '2026-12-17T00:00:00.000Z',
   updatedAt: '2026-12-17T00:00:00.000Z',
 };
 
 const DIFF: UpdateDiff = {
+  repoId: UPDATE.repoId,
+  repoName: 'shop',
   baseBranch: 'main',
   branch: UPDATE.branch!,
   mergeBase: 'a'.repeat(40),
@@ -67,6 +70,8 @@ const DIFF: UpdateDiff = {
 };
 
 const GIT: GitSummary = {
+  repoId: UPDATE.repoId,
+  repoName: 'shop',
   branch: UPDATE.branch!,
   baseBranch: 'main',
   remote: 'origin',
@@ -77,6 +82,7 @@ const GIT: GitSummary = {
   commits: DIFF.commits,
   baseCheckout: { path: 'C:\\code\\shop', dirty: false },
   uncommitted: 1,
+  otherUncommitted: [],
   changedSinceApproval: false,
 };
 
@@ -201,5 +207,59 @@ describe('DiffPanel', () => {
     expect(el.textContent).toContain('The code changed since you approved it');
     expect(labels.some((l) => l.includes('Approve code'))).toBe(true);
     expect(labels.some((l) => l.includes('Merge into'))).toBe(false);
+  });
+
+  it('switches between the repos of a multi-repo update', async () => {
+    const MULTI: Update = {
+      ...UPDATE,
+      linkedRepos: [
+        {
+          repoId: 12,
+          name: 'api',
+          baseBranch: 'main',
+          branch: UPDATE.branch,
+          worktreePath: 'C:\\data\\worktrees\\12\\BAK-2',
+        },
+      ],
+    };
+    await open(MULTI, DIFF, GIT);
+    const select = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = el.querySelector<HTMLSelectElement>('#diff-repo');
+      if (!found) throw new Error('No repo select');
+      return found;
+    });
+    expect([...select.options].map((o) => o.textContent?.trim())).toEqual(['shop', 'api']);
+
+    select.value = '12';
+    select.dispatchEvent(new Event('change'));
+    const diff = await nextRequest(http, (r) => r.url === '/api/updates/5/diff');
+    expect(diff.request.params.get('repoId')).toBe('12');
+    diff.flush({ ...DIFF, repoId: 12, repoName: 'api', files: [DIFF.files[0]!] });
+    const git = await nextRequest(http, (r) => r.url === '/api/updates/5/git');
+    expect(git.request.params.get('repoId')).toBe('12');
+    git.flush({ ...GIT, repoId: 12, repoName: 'api' });
+    const file = await nextRequest(http, (r) => r.url === '/api/updates/5/diff/file');
+    expect(file.request.params.get('repoId')).toBe('12');
+    file.flush(HOURS);
+    await until(() => expect(text(el)).toContain('1 file'));
+  });
+
+  it('shows no repo select for a single-repo update', async () => {
+    await open(UPDATE, DIFF, GIT);
+    await until(() => expect(text(el)).toContain('2 files'));
+    expect(el.querySelector('#diff-repo')).toBeNull();
+  });
+
+  it('counts the uncommitted files of the other repos, and waits for them to approve', async () => {
+    const clean = { ...DIFF, files: DIFF.files.map((f) => ({ ...f, uncommitted: false })) };
+    await open(UPDATE, clean, {
+      ...GIT,
+      uncommitted: 0,
+      otherUncommitted: [{ repoId: 12, repoName: 'api', files: 2 }],
+    });
+    await until(() => expect(button(el, 'Commit 2 files')).toBeDefined());
+    expect(text(el)).toContain('Includes api');
+    expect(button(el, 'Approve code')!.disabled).toBe(true);
   });
 });

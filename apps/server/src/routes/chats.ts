@@ -263,7 +263,7 @@ export async function chatRoutes(
       return created;
     });
     audit(db, owner.id, 'update.create', `update:${update.id}`, { key: update.key, chatId: id });
-    const result: Update = toUpdate(update, repo);
+    const result: Update = toUpdate(db, update, repo);
     return reply.code(201).send(result);
   });
 }

@@ -22,6 +22,7 @@ const BASE: Update = {
   baseBranch: 'main',
   worktreePath: null,
   specPath: null,
+  linkedRepos: [],
   createdAt: '2026-12-16T00:00:00.000Z',
   updatedAt: '2026-12-16T00:00:00.000Z',
 };
@@ -569,5 +570,45 @@ describe('UpdatePage', () => {
       expect(costValue(el)).toBeUndefined();
       fixture.destroy();
     });
+  });
+
+  it('shows each linked repo as a chip', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush({
+      ...BASE,
+      linkedRepos: [
+        { repoId: 12, name: 'web', baseBranch: 'main', branch: null, worktreePath: null },
+        { repoId: 13, name: 'admin', baseBranch: 'main', branch: null, worktreePath: null },
+      ],
+    } satisfies Update);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      const chips = [...el.querySelectorAll('.facts__linked .chip')].map((c) =>
+        c.textContent?.trim(),
+      );
+      expect(chips).toEqual(['web', 'admin']);
+    });
+    expect(text(el)).toContain('Also touches');
+    fixture.destroy();
+  });
+
+  it('shows no linked repos for a single-repo update', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+    const el = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(text(el)).toContain('Callers book a slot.');
+    });
+    expect(text(el)).not.toContain('Also touches');
+    fixture.destroy();
   });
 });

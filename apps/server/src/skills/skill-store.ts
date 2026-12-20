@@ -23,7 +23,7 @@ import { SKILL_FILE, readSkill, skillContent, skillFiles } from './files';
 const PLUGIN_NAME = 'factory';
 export const OWN_SOURCE = 'Written for this project';
 
-/** What a run loads, besides what the repo brings (ADR 0011). */
+/** What a run loads, besides what the repo brings (ADR 0012). */
 export interface SkillSetup {
   /** Folder for `--plugin-dir`. Null when no skill of the app is on. */
   pluginDir: string | null;

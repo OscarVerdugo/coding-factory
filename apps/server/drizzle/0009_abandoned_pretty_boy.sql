@@ -1,4 +1,4 @@
-CREATE TABLE `chat_turns` (
+CREATE TABLE IF NOT EXISTS `chat_turns` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`chat_id` integer NOT NULL,
 	`prompt` text NOT NULL,
@@ -15,8 +15,8 @@ CREATE TABLE `chat_turns` (
 	FOREIGN KEY (`chat_id`) REFERENCES `chats`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `chat_turns_chat` ON `chat_turns` (`chat_id`);--> statement-breakpoint
-CREATE TABLE `chats` (
+CREATE INDEX IF NOT EXISTS `chat_turns_chat` ON `chat_turns` (`chat_id`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `chats` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`project_id` integer NOT NULL,
 	`repo_id` integer NOT NULL,
@@ -28,4 +28,4 @@ CREATE TABLE `chats` (
 	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `chats_project` ON `chats` (`project_id`,`updated_at`);
+CREATE INDEX IF NOT EXISTS `chats_project` ON `chats` (`project_id`,`updated_at`);

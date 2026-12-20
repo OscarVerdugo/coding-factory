@@ -14,6 +14,23 @@ export function isGitRepo(path: string): boolean {
 }
 
 /**
+ * Names of the folders directly inside `folder`, sorted: no files, hidden folders, symlinks
+ * or skipped folders. Only this level is read. `folder` must be checked by the caller.
+ */
+export function childFolders(folder: string): string[] {
+  let dirents;
+  try {
+    dirents = readdirSync(folder, { withFileTypes: true });
+  } catch {
+    throw new HttpError('forbidden', `Cannot read folder: ${folder}`);
+  }
+  return dirents
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIPPED.has(d.name))
+    .map((d) => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+/**
  * Lists folders for the repo picker. Without a path it returns the allowed roots.
  * Only directories are listed; files, hidden folders and symlinks are skipped.
  */
@@ -28,17 +45,7 @@ export function listFolders(path: string | undefined, roots: readonly string[]):
   }
 
   const current = resolveInsideRoots(path, roots);
-  let dirents;
-  try {
-    dirents = readdirSync(current, { withFileTypes: true });
-  } catch {
-    throw new HttpError('forbidden', `Cannot read folder: ${current}`);
-  }
-
-  const folders = dirents
-    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIPPED.has(d.name))
-    .map((d) => d.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const folders = childFolders(current);
 
   const entries = folders.slice(0, MAX_ENTRIES).map((name): FsEntry => {
     const child = join(current, name);

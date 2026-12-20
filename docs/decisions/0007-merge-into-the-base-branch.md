@@ -1,6 +1,6 @@
 # 0007: Merge into the base branch in its clean checkout, or without a working tree
 
-Status: Accepted (2026-12-17)
+Status: Accepted (2026-12-17). Amended by ADR 0011: a multi-repo update checks every repo before merging any.
 
 ## Context
 Merge is a human action behind a confirmation (ADR 0004). The update's branch lives in its own worktree, but the base branch (`main`) is usually checked out in the user's own repo folder. Git cannot check out the same branch twice, so the app cannot simply open a second checkout of `main` to merge there.

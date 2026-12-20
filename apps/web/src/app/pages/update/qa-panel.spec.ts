@@ -20,6 +20,7 @@ const UPDATE: Update = {
   baseBranch: 'main',
   worktreePath: 'C:\\data\\worktrees\\11\\BAK-2',
   specPath: 'specs/BAK-2.md',
+  linkedRepos: [],
   createdAt: '2026-12-17T00:00:00.000Z',
   updatedAt: '2026-12-17T00:00:00.000Z',
 };

@@ -20,7 +20,8 @@ import { ApiService, errorMessage } from '../../core/api.service';
 import { UiButton } from '../../ui/button';
 
 /**
- * Lets the user browse folders inside the allowed roots and pick a git repo.
+ * Lets the user browse folders inside the allowed roots and pick a git repo, or a folder
+ * whose direct children are git repos (a project made of several repos).
  * The server does the listing, so the browser never sees anything outside the roots.
  * Opened inside a CDK dialog by the project page.
  */
@@ -113,6 +114,16 @@ import { UiButton } from '../../ui/button';
             <span class="picker__note">This folder is a git repo.</span>
             <button ui-button variant="primary" type="button" (click)="picked.emit(list.path)">
               Add this repo
+            </button>
+          } @else if (list.path !== null && gitCount(list) > 0) {
+            <span class="picker__note">Adds the repos directly inside, not deeper ones.</span>
+            <button
+              ui-button
+              variant="primary"
+              type="button"
+              (click)="pickedFolder.emit(list.path)"
+            >
+              Add {{ gitCount(list) }} {{ gitCount(list) === 1 ? 'repo' : 'repos' }} in this folder
             </button>
           } @else {
             <span class="picker__note">
@@ -215,6 +226,8 @@ export class FolderPicker implements OnInit {
   private readonly api = inject(ApiService);
 
   readonly picked = output<string>();
+  /** A folder whose direct children include git repos: add them all. */
+  readonly pickedFolder = output<string>();
   readonly cancelled = output<void>();
 
   protected readonly listing = signal<FsListResponse | null>(null);
@@ -222,6 +235,11 @@ export class FolderPicker implements OnInit {
 
   ngOnInit(): void {
     void this.open(undefined);
+  }
+
+  /** Git repos directly inside the open folder. */
+  protected gitCount(list: FsListResponse): number {
+    return list.entries.filter((entry) => entry.isGitRepo).length;
   }
 
   protected async open(path: string | undefined): Promise<void> {

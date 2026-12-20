@@ -31,6 +31,9 @@ export type BranchCommit = z.infer<typeof BranchCommit>;
  * branch to the worktree, committed or not.
  */
 export const UpdateDiff = z.object({
+  /** The repo this diff is about: the main repo or a linked one. */
+  repoId: z.number().int(),
+  repoName: z.string(),
   baseBranch: z.string(),
   branch: z.string(),
   mergeBase: z.string(),
@@ -82,6 +85,9 @@ export type BaseCheckout = z.infer<typeof BaseCheckout>;
  * (ADR 0004).
  */
 export const GitSummary = z.object({
+  /** The repo this summary is about: the main repo or a linked one. */
+  repoId: z.number().int(),
+  repoName: z.string(),
   branch: z.string(),
   baseBranch: z.string(),
   /** `origin` when it exists, else the first remote; null without remotes. */
@@ -98,6 +104,10 @@ export const GitSummary = z.object({
   baseCheckout: BaseCheckout,
   /** Uncommitted files in the update's worktree. */
   uncommitted: z.number().int(),
+  /** Uncommitted files in the worktrees of the update's other repos (ADR 0011). Commit takes them too. */
+  otherUncommitted: z.array(
+    z.object({ repoId: z.number().int(), repoName: z.string(), files: z.number().int() }),
+  ),
   /** The committed code is not the approved one any more: it must be approved again. */
   changedSinceApproval: z.boolean(),
 });
@@ -106,5 +116,13 @@ export type GitSummary = z.infer<typeof GitSummary>;
 export const PushRequest = z.object({
   /** `branch`: the update's branch. `base`: the base branch, after the merge. */
   target: z.enum(['branch', 'base']),
+  /** Which repo of the update. Default: the main repo. */
+  repoId: z.number().int().positive().optional(),
 });
 export type PushRequest = z.infer<typeof PushRequest>;
+
+/** Query of the diff and git routes: which repo of the update. Default: the main repo. */
+export const RepoQuery = z.object({
+  repoId: z.coerce.number().int().positive().optional(),
+});
+export type RepoQuery = z.infer<typeof RepoQuery>;

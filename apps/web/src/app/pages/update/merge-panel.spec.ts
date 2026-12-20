@@ -21,6 +21,7 @@ const READY: Update = {
   baseBranch: 'main',
   worktreePath: 'C:\\data\\worktrees\\11\\BAK-2',
   specPath: 'specs/BAK-2.md',
+  linkedRepos: [],
   createdAt: '2026-12-17T00:00:00.000Z',
   updatedAt: '2026-12-17T00:00:00.000Z',
 };
@@ -28,6 +29,8 @@ const READY: Update = {
 const COMMITS = [{ sha: 'c'.repeat(40), subject: 'Add Saturday hours' }];
 
 const GIT: GitSummary = {
+  repoId: READY.repoId,
+  repoName: 'shop',
   branch: READY.branch!,
   baseBranch: 'main',
   remote: 'origin',
@@ -38,6 +41,7 @@ const GIT: GitSummary = {
   commits: COMMITS,
   baseCheckout: { path: 'C:\\code\\shop', dirty: false },
   uncommitted: 0,
+  otherUncommitted: [],
   changedSinceApproval: false,
 };
 
@@ -138,6 +142,12 @@ describe('MergePanel', () => {
     ],
     ['there is work to commit', 'ready_to_merge', { uncommitted: 2 }, 'uncommitted changes'],
     [
+      'a linked repo has work to commit',
+      'ready_to_merge',
+      { otherUncommitted: [{ repoId: 12, repoName: 'api', files: 1 }] },
+      'api has uncommitted changes',
+    ],
+    [
       'the base checkout has changes',
       'ready_to_merge',
       { baseCheckout: { path: 'C:\\code\\shop', dirty: true } },
@@ -212,5 +222,51 @@ describe('MergePanel', () => {
   it('says when the worktree folder is still there after the merge', async () => {
     await open({ ...READY, state: 'merged' }, { ...GIT, commits: [] });
     await until(() => expect(text(el)).toContain('still being deleted'));
+  });
+
+  it('shows each repo of a multi-repo update, pushes the chosen one and merges all', async () => {
+    const MULTI: Update = {
+      ...READY,
+      linkedRepos: [
+        {
+          repoId: 12,
+          name: 'api',
+          baseBranch: 'main',
+          branch: READY.branch,
+          worktreePath: 'C:\\data\\worktrees\\12\\BAK-2',
+        },
+      ],
+    };
+    await open(MULTI, GIT);
+    const select = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = el.querySelector<HTMLSelectElement>('#merge-repo');
+      if (!found) throw new Error('No repo select');
+      return found;
+    });
+    select.value = '12';
+    select.dispatchEvent(new Event('change'));
+    const git = await nextRequest(http, (r) => r.url === '/api/updates/5/git');
+    expect(git.request.params.get('repoId')).toBe('12');
+    git.flush({ ...GIT, repoId: 12, repoName: 'api', baseCheckout: { path: null, dirty: false } });
+    await until(() => expect(text(el)).toContain('not checked out'));
+
+    button(el, 'Push branch')!.click();
+    const push = await nextRequest(http, '/api/updates/5/push');
+    expect(push.request.body).toEqual({ target: 'branch', repoId: 12 });
+    push.flush({ ...GIT, repoId: 12, repoName: 'api', branchOnRemote: true, unpushed: [] });
+
+    await until(() => expect(button(el, 'Merge into main')!.disabled).toBe(false));
+    button(el, 'Merge into main')!.click();
+    // The confirmation describes the main repo.
+    const main = await nextRequest(http, (r) => r.url === '/api/updates/5/git');
+    expect(main.request.params.has('repoId')).toBe(false);
+    main.flush(GIT);
+    await nextRequest(http, '/api/updates/5/merge');
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('Every repo of the update is merged: shop, api.'),
+      }),
+    );
   });
 });

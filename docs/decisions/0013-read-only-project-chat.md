@@ -1,4 +1,4 @@
-# 0012: The project chat is read-only and suggests updates
+# 0013: The project chat is read-only and suggests updates
 
 Status: Accepted (2026-12-20).
 
