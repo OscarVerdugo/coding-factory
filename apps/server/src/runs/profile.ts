@@ -2,7 +2,10 @@ import type { StartRunInput } from '@factory/engine';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Used when no model is set in the app: the user's own Claude Code settings are not read. */
+/**
+ * Used when no model is set in the app: the user's own Claude Code settings are not read.
+ * The Settings page names it in "App default (Opus)" (`settings.page.ts`): change both.
+ */
 export const DEFAULT_MODEL = 'opus';
 
 type Profile = Pick<StartRunInput, 'model' | 'repoConfigOnly' | 'disableSkills' | 'tools'>;

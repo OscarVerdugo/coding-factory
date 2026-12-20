@@ -13,7 +13,7 @@ Where things are, so nobody has to read whole files to find out. Search in the f
 | Server start, config, token, HTTP security | `S/main.ts`, `S/app.ts`, `S/config.ts`, `S/token.ts`, `S/http/` | `ST/app.test.ts` |
 | Database | `S/db/schema.ts`; migrations are generated | — |
 | Runs: start, stop, events, sessions | `S/runs/run-manager.ts`, routes `S/routes/runs.ts` | `ST/runs.test.ts`, `ST/spec-draft.test.ts` |
-| What agents are told, load and may do | `S/runs/prompts.ts`, `S/runs/profile.ts`, `S/runs/permissions.ts` | `ST/spec-draft.test.ts`, `ST/permissions.test.ts` |
+| What agents are told, load and may do | `S/runs/prompts.ts`, `S/runs/profile.ts`, `S/runs/permissions.ts` | `ST/spec-draft.test.ts`, `ST/permissions.test.ts`, `ST/profile.test.ts` |
 | Setup command of a worktree | `S/runs/setup.ts` | `ST/setup.test.ts` |
 | Updates and specs | `S/routes/updates.ts`, `S/services/updates.ts`, `S/services/specs.ts` | `ST/updates.test.ts` |
 | QA checklist | `S/routes/qa.ts`, `S/services/qa.ts` | `ST/qa.test.ts` |
