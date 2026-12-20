@@ -2,8 +2,10 @@ import type { RunEvent, RunEventRecord } from '@factory/shared';
 import {
   EMPTY_LOG,
   addDelta,
+  addSetupOutput,
   addStored,
   formatCost,
+  isSettingUp,
   logFrom,
   pendingPermissions,
   permissionOutcome,
@@ -171,5 +173,50 @@ describe('permission requests', () => {
     expect(answer('rule', 'allow')).toBe('Allowed by a rule of this update');
     expect(answer('timeout', 'deny')).toBe('Denied: no answer in 10 min');
     expect(answer('cancelled', 'deny')).toBe('Cancelled');
+  });
+});
+
+describe('setup command', () => {
+  const setupStarted = rec(1, { type: 'setup.started', command: 'npm ci' });
+  const setupEnded = (ok: boolean) =>
+    rec(2, {
+      type: 'setup.ended',
+      ok,
+      exitCode: ok ? 0 : 1,
+      durationMs: 4200,
+      error: ok ? null : 'it exited with code 1',
+      output: 'the end of the output',
+    });
+
+  it('shows live output until the stored end replaces it', () => {
+    let log = addSetupOutput(logFrom([setupStarted]), 'added 1');
+    log = addSetupOutput(log, '00 packages\n');
+    expect(runItems(log)).toEqual([
+      { kind: 'setup', key: '1', command: 'npm ci', output: 'added 100 packages\n', result: null },
+    ]);
+    expect(isSettingUp(runItems(log))).toBe(true);
+
+    log = addStored(log, [setupEnded(true)]);
+    // Late output of a command that ended is dropped.
+    log = addSetupOutput(log, 'late');
+    expect(runItems(log)).toEqual([
+      {
+        kind: 'setup',
+        key: '1',
+        command: 'npm ci',
+        output: 'the end of the output',
+        result: { ok: true, durationMs: 4200, error: null },
+      },
+    ]);
+    expect(isSettingUp(runItems(log))).toBe(false);
+  });
+
+  it('keeps the reason of a failure and the end of a long live output', () => {
+    expect(runItems(logFrom([setupStarted, setupEnded(false)]))[0]).toMatchObject({
+      result: { ok: false, error: 'it exited with code 1' },
+    });
+    const long = addSetupOutput(addSetupOutput(EMPTY_LOG, 'x'.repeat(20_000)), 'end');
+    expect(long.setupOutput).toHaveLength(20_000);
+    expect(long.setupOutput.endsWith('xend')).toBe(true);
   });
 });

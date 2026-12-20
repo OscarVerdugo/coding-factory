@@ -5,6 +5,7 @@ import type {
   Run,
   RunDetail,
   RunEvent,
+  RunEventOf,
   RunKind,
 } from '@factory/shared';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
@@ -15,6 +16,8 @@ import { getOwner } from '../services/owner';
 import { SERVER_RESTART_MESSAGE, endMessage } from './end-message';
 import type { TopicHub } from './hub';
 import { updateTopic } from './hub';
+import { setupDonePrompt } from './prompts';
+import { SETUP_TIMEOUT_MS, startSetup, type SetupHandle } from './setup';
 
 type RunRow = typeof runs.$inferSelect;
 
@@ -44,6 +47,8 @@ export interface StartRunParams {
   kind: RunKind;
   input: StartRunInput;
   resumeSessionId?: string;
+  /** Runs in `input.cwd` before the agent, which starts only if it succeeds (ADR 0009). */
+  setupCommand?: string;
   /**
    * Called once when the run ends, before the run row is final. Applies the update's next
    * state. May return a message for the user that replaces the default end message.
@@ -67,7 +72,13 @@ interface ActiveRun {
   userId: number;
   updateId: number;
   repoId: number;
-  handle: RunHandle;
+  /** Null while the setup command runs, and if it fails. */
+  handle: RunHandle | null;
+  setup: SetupHandle | null;
+  /** The agent must not start after this, even if the setup just succeeded. */
+  stopRequested: boolean;
+  /** End message of a run whose setup failed. */
+  setupFailure: string | null;
   seq: number;
   /** Errors of the last turn, for the end message. */
   lastTurnErrors: string[];
@@ -91,6 +102,7 @@ export class RunManager {
     private readonly hub: TopicHub,
     private readonly now: () => Date = () => new Date(),
     private readonly permissionTimeoutMs: number = PERMISSION_TIMEOUT_MS,
+    private readonly setupTimeoutMs: number = SETUP_TIMEOUT_MS,
   ) {}
 
   /**
@@ -132,6 +144,7 @@ export class RunManager {
     return [...this.active.values()].some((run) => run.repoId === repoId);
   }
 
+  /** Returns before the run can end, so the caller can set the update's state after it. */
   start(params: StartRunParams): Run {
     if (this.isRepoBusy(params.repoId)) {
       throw new HttpError('conflict', 'Another run is already working in this repo.');
@@ -146,16 +159,15 @@ export class RunManager {
       })
       .returning()
       .get();
-    const handle =
-      params.resumeSessionId !== undefined
-        ? this.driver.resume(params.resumeSessionId, params.input)
-        : this.driver.start(params.input);
     const active: ActiveRun = {
       runId: row.id,
       userId: params.userId,
       updateId: params.updateId,
       repoId: params.repoId,
-      handle,
+      handle: params.setupCommand === undefined ? this.startAgent(params) : null,
+      setup: null,
+      stopRequested: false,
+      setupFailure: null,
       seq: 0,
       lastTurnErrors: [],
       lastTurnText: null,
@@ -167,6 +179,12 @@ export class RunManager {
     return toRun(row);
   }
 
+  private startAgent(params: StartRunParams): RunHandle {
+    return params.resumeSessionId !== undefined
+      ? this.driver.resume(params.resumeSessionId, params.input)
+      : this.driver.start(params.input);
+  }
+
   async sendMessage(runId: number, text: string): Promise<void> {
     await this.handle(runId).sendUserMessage(text);
   }
@@ -176,7 +194,15 @@ export class RunManager {
   }
 
   async stop(runId: number): Promise<void> {
-    await this.handle(runId).stop();
+    const active = this.active.get(runId);
+    if (!active) throw new HttpError('conflict', `Run ${runId} is not active.`);
+    await this.stopActive(active);
+  }
+
+  private async stopActive(active: ActiveRun): Promise<void> {
+    active.stopRequested = true;
+    if (active.handle !== null) await active.handle.stop();
+    else await active.setup?.stop();
   }
 
   /** Rules granted with "always for this update", oldest first. */
@@ -213,7 +239,7 @@ export class RunManager {
       throw new HttpError('bad_request', 'This request has no exact rule to allow always.');
     }
     if (
-      !active.handle.answerPermission(requestId, { decision: answer.decision, by: 'user', always })
+      !active.handle?.answerPermission(requestId, { decision: answer.decision, by: 'user', always })
     ) {
       throw new HttpError(
         'conflict',
@@ -257,14 +283,14 @@ export class RunManager {
         .get();
       if (
         granted &&
-        active.handle.answerPermission(event.requestId, { decision: 'allow', by: 'rule' })
+        active.handle?.answerPermission(event.requestId, { decision: 'allow', by: 'rule' })
       ) {
         return;
       }
     }
     const timer = setTimeout(() => {
       if (!active.pending.has(event.requestId)) return;
-      const answered = active.handle.answerPermission(event.requestId, {
+      const answered = active.handle?.answerPermission(event.requestId, {
         decision: 'deny',
         by: 'timeout',
         message: PERMISSION_TIMEOUT_MESSAGE,
@@ -299,7 +325,7 @@ export class RunManager {
 
   async stopAll(): Promise<void> {
     const running = [...this.active.values()];
-    await Promise.all(running.map((run) => run.handle.stop()));
+    await Promise.all(running.map((run) => this.stopActive(run)));
     await Promise.all(running.map((run) => run.finished));
   }
 
@@ -348,13 +374,99 @@ export class RunManager {
   private handle(runId: number): RunHandle {
     const active = this.active.get(runId);
     if (!active) throw new HttpError('conflict', `Run ${runId} is not active.`);
+    if (active.handle === null) {
+      throw new HttpError(
+        'conflict',
+        'The setup command is still running. Wait for the agent to start, or stop the run.',
+      );
+    }
     return active.handle;
+  }
+
+  /**
+   * Runs the setup command and then starts the agent. Returns null when the agent started,
+   * or the end of the run when it must not start.
+   */
+  private async setUp(
+    active: ActiveRun,
+    params: StartRunParams,
+    command: string,
+  ): Promise<RunEventOf<'run.ended'> | null> {
+    this.record(active, { type: 'setup.started', command });
+    active.setup = startSetup({
+      command,
+      cwd: params.input.cwd,
+      timeoutMs: this.setupTimeoutMs,
+      onOutput: (text) =>
+        this.publishEvent(active, null, { type: 'setup.output', text }, this.now()),
+    });
+    const result = await active.setup.finished;
+    this.record(active, { type: 'setup.ended', ...result });
+    const { ok, exitCode, durationMs } = result;
+    this.auditRun(active.userId, active.runId, 'run.setup', { command, ok, exitCode, durationMs });
+
+    if (ok && !active.stopRequested) {
+      const { appendSystemPrompt } = params.input;
+      const done = setupDonePrompt(command);
+      active.handle = this.startAgent({
+        ...params,
+        input: {
+          ...params.input,
+          appendSystemPrompt:
+            appendSystemPrompt !== undefined ? `${appendSystemPrompt}\n${done}` : done,
+        },
+      });
+      return null;
+    }
+    if (!active.stopRequested) {
+      active.setupFailure = `The setup command "${command}" failed, so the agent did not start: ${result.error}.`;
+    }
+    const ended: RunEventOf<'run.ended'> = {
+      type: 'run.ended',
+      reason: active.stopRequested ? 'stopped' : 'error',
+      costUsdEstimate: 0,
+      durationMs,
+      numTurns: 0,
+      exitCode: null,
+      error: active.setupFailure,
+    };
+    this.record(active, ended);
+    return ended;
+  }
+
+  /** Stores an event that the server made itself, and sends it live. */
+  private record(active: ActiveRun, event: RunEvent): void {
+    this.store(active, event, null, this.now());
+  }
+
+  private store(
+    active: ActiveRun,
+    event: RunEvent,
+    raw: Record<string, unknown> | null,
+    at: Date,
+  ): void {
+    active.seq += 1;
+    this.db
+      .insert(runEvents)
+      .values({
+        runId: active.runId,
+        seq: active.seq,
+        type: event.type,
+        payload: event,
+        raw,
+        createdAt: at,
+      })
+      .run();
+    this.publishEvent(active, active.seq, event, at);
   }
 
   private async consume(active: ActiveRun, params: StartRunParams): Promise<void> {
     let ended: Extract<RunEvent, { type: 'run.ended' }> | null = null;
     try {
-      for await (const output of active.handle.output) {
+      if (params.setupCommand !== undefined) {
+        ended = await this.setUp(active, params, params.setupCommand);
+      }
+      for await (const output of active.handle?.output ?? []) {
         const at = this.now();
         let rawStored = false;
         for (const event of output.events) {
@@ -362,20 +474,8 @@ export class RunManager {
             this.publishEvent(active, null, event, at);
             continue;
           }
-          active.seq += 1;
-          this.db
-            .insert(runEvents)
-            .values({
-              runId: active.runId,
-              seq: active.seq,
-              type: event.type,
-              payload: event,
-              raw: rawStored ? null : output.raw,
-              createdAt: at,
-            })
-            .run();
+          this.store(active, event, rawStored ? null : output.raw, at);
           rawStored = true;
-          this.publishEvent(active, active.seq, event, at);
           if (event.type === 'turn.ended') {
             active.lastTurnErrors = event.errors;
             active.lastTurnText = event.text;
@@ -464,6 +564,7 @@ export class RunManager {
         durationMs: ended?.durationMs ?? null,
         endMessage:
           override ??
+          active.setupFailure ??
           endMessage(reason, {
             driverError: ended === null ? 'The run ended without a final event.' : ended.error,
             turnErrors: active.lastTurnErrors,

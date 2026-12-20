@@ -190,6 +190,10 @@
   color: var(--danger);
 }
 
+.field__error svg {
+  flex: none;
+}
+
 /* ---------- Status: dots, chips, keys ---------- */
 .dot {
   display: inline-block;

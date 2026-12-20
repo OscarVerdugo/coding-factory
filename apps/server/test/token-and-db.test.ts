@@ -1,10 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config';
 import { openDb } from '../src/db';
-import { users } from '../src/db/schema';
+import { repos, users } from '../src/db/schema';
 import { loadOrCreateToken, tokensMatch } from '../src/token';
 
 const dirs: string[] = [];
@@ -49,6 +53,40 @@ describe('database', () => {
     second.close();
     expect(rows).toHaveLength(1);
     expect(rows[0]?.name).toBe('owner');
+  });
+});
+
+describe('setup command migration', () => {
+  it('keeps the repos of an older database, with no setup command', () => {
+    const dir = tempDir();
+    // The migrations as they were before 0007.
+    const source = fileURLToPath(new URL('../drizzle', import.meta.url));
+    const older = join(dir, 'migrations');
+    cpSync(source, older, { recursive: true });
+    const journalPath = join(older, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { idx: number }[] };
+    journal.entries = journal.entries.filter((entry) => entry.idx < 7);
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    const path = join(dir, 'factory.sqlite');
+    const sqlite = new Database(path);
+    migrate(drizzle(sqlite), { migrationsFolder: older });
+    const columns = sqlite.pragma('table_info(repos)') as { name: string }[];
+    expect(columns.map((c) => c.name)).not.toContain('setup_command');
+    sqlite.exec(`
+      INSERT INTO users (id, name) VALUES (1, 'owner');
+      INSERT INTO settings (user_id) VALUES (1);
+      INSERT INTO projects (id, user_id, name, key_prefix) VALUES (1, 1, 'Bakery', 'BAK');
+      INSERT INTO repos (id, project_id, path, name, base_branch) VALUES (5, 1, '/work/shop', 'shop', 'main');
+    `);
+    sqlite.close();
+
+    const { db, close } = openDb({ path, ownerName: 'owner' });
+    const rows = db.select().from(repos).all();
+    close();
+    expect(rows).toMatchObject([
+      { id: 5, path: '/work/shop', name: 'shop', baseBranch: 'main', setupCommand: null },
+    ]);
   });
 });
 

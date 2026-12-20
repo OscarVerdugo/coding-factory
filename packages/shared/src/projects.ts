@@ -33,6 +33,8 @@ export const Repo = z.object({
   name: z.string(),
   path: z.string(),
   baseBranch: z.string(),
+  /** Runs in a new worktree before the first run that writes code. Null = none. */
+  setupCommand: z.string().nullable(),
   createdAt: z.string(),
 });
 export type Repo = z.infer<typeof Repo>;
@@ -48,6 +50,54 @@ export const AddRepoRequest = z.object({
   baseBranch: z.string().trim().min(1).optional(),
 });
 export type AddRepoRequest = z.infer<typeof AddRepoRequest>;
+
+/**
+ * Body of `PATCH /api/repos/:id`. Null or only spaces clears the command; anything else
+ * must pass `parseSetupCommand`.
+ */
+export const UpdateRepoRequest = z.object({
+  setupCommand: z.string().nullable(),
+});
+export type UpdateRepoRequest = z.infer<typeof UpdateRepoRequest>;
+
+export const SETUP_COMMAND_MAX_LENGTH = 200;
+const SETUP_PROGRAM_PATTERN = /^[A-Za-z0-9._-]+$/;
+const SETUP_ARGUMENT_PATTERN = /^[A-Za-z0-9._/:=@+,~-]+$/;
+
+export interface SetupProgram {
+  /** A name to look up in PATH. */
+  program: string;
+  args: string[];
+}
+export type ParsedSetupCommand = ({ ok: true } & SetupProgram) | { ok: false; message: string };
+
+/**
+ * Splits a setup command into a program name and its arguments (ADR 0009). It never goes
+ * through a shell, so quotes, variables and operators are refused instead of being passed
+ * on as plain text. The program is a name to look up in PATH, not a path.
+ */
+export function parseSetupCommand(command: string): ParsedSetupCommand {
+  const refuse = (message: string): ParsedSetupCommand => ({ ok: false, message });
+  if (/[\r\n]/.test(command)) return refuse('The setup command must be a single line.');
+  const text = command.replace(/^ +| +$/g, '');
+  if (text === '') return refuse('The setup command is empty.');
+  if (text.length > SETUP_COMMAND_MAX_LENGTH) {
+    return refuse(`The setup command can have up to ${SETUP_COMMAND_MAX_LENGTH} characters.`);
+  }
+  const [program = '', ...args] = text.split(/ +/);
+  if (!SETUP_PROGRAM_PATTERN.test(program)) {
+    return refuse(
+      `The setup command must start with a program name such as npm. Paths, quotes and variables are not allowed: ${program}`,
+    );
+  }
+  const refused = args.find((arg) => !SETUP_ARGUMENT_PATTERN.test(arg));
+  if (refused !== undefined) {
+    return refuse(
+      `The setup command is one program with plain arguments. Quotes, variables and shell operators are not allowed: ${refused}`,
+    );
+  }
+  return { ok: true, program, args };
+}
 
 /** Snapshot of `git status`, refreshed while a project view is open. */
 export const RepoStatus = z.object({

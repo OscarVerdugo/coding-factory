@@ -2,6 +2,8 @@ import {
   AddRepoRequest,
   CreateProjectRequest,
   UpdateProjectRequest,
+  UpdateRepoRequest,
+  parseSetupCommand,
   type Project,
   type ProjectDetail,
   type Repo,
@@ -40,6 +42,7 @@ function toRepo(row: RepoRow): Repo {
     name: row.name,
     path: row.path,
     baseBranch: row.baseBranch,
+    setupCommand: row.setupCommand,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -198,6 +201,34 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     audit(db, owner.id, 'repo.add', `repo:${row.id}`, { projectId: id, path });
     const result: Repo = toRepo(row);
     return reply.code(201).send(result);
+  });
+
+  /** Sets or clears the repo's setup command. It runs on the user's machine: see ADR 0009. */
+  app.patch('/api/repos/:id', async (request): Promise<Repo> => {
+    const owner = getOwner(db);
+    const { id } = parseInput(IdParams, request.params);
+    const body = parseInput(UpdateRepoRequest, request.body);
+    const repo = findRepo(owner.id, id);
+
+    let setupCommand: string | null = null;
+    if (body.setupCommand !== null && !/^ *$/.test(body.setupCommand)) {
+      const parsed = parseSetupCommand(body.setupCommand);
+      if (!parsed.ok) throw new HttpError('bad_request', parsed.message);
+      setupCommand = [parsed.program, ...parsed.args].join(' ');
+    }
+    if (setupCommand === repo.setupCommand) return toRepo(repo);
+
+    const row = db
+      .update(repos)
+      .set({ setupCommand, updatedAt: new Date() })
+      .where(eq(repos.id, id))
+      .returning()
+      .get()!;
+    audit(db, owner.id, 'repo.setup_command', `repo:${id}`, {
+      from: repo.setupCommand,
+      to: setupCommand,
+    });
+    return toRepo(row);
   });
 
   /** Unregisters the repo. Never touches files on disk. */

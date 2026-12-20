@@ -12,3 +12,4 @@ One file per decision: context, decision, consequences. To change a decision, ad
 | [0006](0006-permission-bridge-over-stdio.md) | The permission bridge answers the CLI over stdio, not through an MCP script | Accepted |
 | [0007](0007-merge-into-the-base-branch.md) | Merge into the base branch in its clean checkout, or without a working tree | Accepted |
 | [0008](0008-automatic-permissions.md) | Automatic permissions use the CLI's auto mode | Accepted |
+| [0009](0009-setup-commands-without-a-shell.md) | Setup commands of new worktrees start without a shell | Accepted |

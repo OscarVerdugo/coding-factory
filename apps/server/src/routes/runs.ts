@@ -59,7 +59,10 @@ export async function runRoutes(
   app: FastifyInstance,
   { db, runs, defaultWorktreesDir }: RunRoutesOptions,
 ): Promise<void> {
-  /** spec_approved → running: an `implement` run in the update's worktree. */
+  /**
+   * spec_approved → running: an `implement` run in the update's worktree. The repo's setup
+   * command runs first, until a session has written code in this worktree.
+   */
   app.post('/api/updates/:id/run', async (request, reply) => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
@@ -88,6 +91,9 @@ export async function runRoutes(
       updateId: id,
       repoId: repo.id,
       kind: 'implement',
+      ...(repo.setupCommand !== null && runs.lastSession(id) === null
+        ? { setupCommand: repo.setupCommand }
+        : {}),
       input: {
         cwd: update.worktreePath!,
         prompt: implementPrompt(update.key, update.specPath!, spec.content),

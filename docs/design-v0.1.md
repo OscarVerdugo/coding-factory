@@ -93,6 +93,9 @@ A run is one `claude` process. Each user message (the first prompt or a steer me
 | type | Fields | Shown as |
 |---|---|---|
 | `run.started` | sessionId, model, cwd, claudeVersion, permissionMode | Header |
+| `setup.started` | command | Setup entry, before the agent starts |
+| `setup.output` | text | Live output in that entry; sent, not stored |
+| `setup.ended` | ok, exitCode, durationMs, error, output (last 20,000 characters) | The entry's result |
 | `user.message` | text | The prompt or a steer message |
 | `message.delta` | messageId, text | Streaming assistant text |
 | `message` | messageId, text, parentToolUseId | Final assistant text block |
@@ -165,9 +168,9 @@ any state ──▶ discarded (branch kept)
 | idea → spec_draft | User clicks "Write it myself" or "Draft with agent" | Branch `factory/<KEY>-<slug>` and worktree created from the base branch; skeleton `specs/<KEY>.md` written in the worktree, seeded with the idea's notes. "Draft with agent" then starts a `spec` run (below) |
 | spec_draft → spec_draft | User clicks "Draft with agent" (confirmation: the new draft replaces the file) | Run of kind `spec` in the worktree: plan mode, `Edit`/`Write`/`NotebookEdit`/`ExitPlanMode` denied, only read-only git allowed. The prompt carries the idea's notes and the current spec. When the run ends `done`, the server writes the text inside the last `<spec></spec>` of the agent's answer to `specs/<KEY>.md`; with no such block the file is kept and the run's end message says why. The update stays in spec_draft for the user to edit and approve. While a run is active, saving, approving and discarding the spec are refused, and the editor is read-only |
 | spec_draft → spec_approved | User clicks Approve | The client sends the hash of the spec it showed; the server refuses if the file on disk differs. Hash saved; saving a different spec later sends the update back to spec_draft. The value of the spec's `**Risk:**` line becomes the update's risk; a line without one valid value leaves the risk as it was |
-| spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree |
+| spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree. If the repo has a setup command and no `implement` or `fix` run of the update has a session yet, the server runs it in the worktree first ([ADR 0009](decisions/0009-setup-commands-without-a-shell.md)). The agent starts only if it exits with code 0, and its system prompt says the command already ran |
 | running → in_review | An `implement` run ends with `done` | `agent_done` is passed through at once: the diff is ready in the Diff tab. (In a repo with the seeds installed, the Stop hook keeps the run going until its checks pass. This repo uses `.claude/hooks/quality-gate.mjs`.) |
-| running → spec_approved | Run ends any other way (`error`, `budget`, `stopped`, or the server restarted during the run) | The run keeps its events and reason; the user can run again. Discard is refused while a run is active |
+| running → spec_approved | Run ends any other way (`error`, `budget`, `stopped`, a failed setup command, or the server restarted during the run) | The run keeps its events and reason; the user can run again. A failed or stopped setup runs again on the next try. Discard is refused while a run is active |
 | in_review → running | User clicks "Request changes" with a comment | Run of kind `fix` that resumes the agent's last session with the comment (a new session with the spec if there is none). When it ends, however it ends, the update is back in in_review |
 | in_review → in_review | User commits from the Diff tab | Commits everything in the worktree with the user's git identity. A commit in ready_to_merge also sends the update back to in_review |
 | in_review → qa | User clicks "Approve code" | Refused while the worktree has uncommitted changes. QA is bound to the approved code (§7). With no checklist yet, a `qa_gen` run writes it; otherwise the items are kept and go back to pending. If the code is the one QA already passed, the update goes straight to ready_to_merge |
@@ -213,7 +216,7 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 | `users` | id, name |
 | `settings` | user_id, allowed_roots (json), default_model, worktrees_dir, auto_permissions |
 | `projects` | id, user_id, name, key_prefix (unique per user), next_number |
-| `repos` | id, project_id, path, base_branch, name |
+| `repos` | id, project_id, path, base_branch, name, setup_command (null = none) |
 | `updates` | id, project_id, repo_id, key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
 | `runs` | id, update_id, kind (`spec`, `implement`, `fix`, `qa_gen`), session_id, model, status, cost_usd_estimate, duration_ms, num_turns, claude_version |
 | `run_events` | id, run_id, seq, type, payload (json), raw (json) |
@@ -226,10 +229,10 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 ## 9. Screens
 
 1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added.
-2. **Project:** repo cards (branch, dirty files, ahead/behind) and the updates board, one column per state.
+2. **Project:** repo cards (branch, dirty files, ahead/behind, setup command) and the updates board, one column per state.
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
-   - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
+   - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, the setup command with its live output, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
@@ -243,7 +246,7 @@ REST under `/api`, JSON validated with Zod from `packages/shared`:
 GET/POST        /projects
 GET/PATCH/DELETE /projects/:id          (DELETE unregisters; files on disk untouched)
 POST            /projects/:id/repos
-DELETE          /repos/:id              (unregisters; files on disk untouched)
+PATCH/DELETE    /repos/:id              (PATCH { setupCommand: string|null }; DELETE unregisters, files on disk untouched)
 GET             /repos/:id/status
 GET             /fs/list?path=          (folder picker, limited to allowed roots)
 GET             /system/claude          (CLI version and login state, no account details)
@@ -269,7 +272,7 @@ POST            /updates/:id/qa/items/:itemId/result   { status: pending|passed|
 GET             /settings  PATCH /settings
 ```
 
-WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` (and `unsubscribe`). The server sends `run.event` (a `RunEvent` with its `seq`; `null` for streaming deltas, which are not stored) and `run.changed` (the run row). The client loads stored events over REST and merges live ones by `seq`. Topic `repo:<id>` for repo status comes later.
+WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` (and `unsubscribe`). The server sends `run.event` (a `RunEvent` with its `seq`; `null` for streaming deltas and setup output, which are not stored) and `run.changed` (the run row). The client loads stored events over REST and merges live ones by `seq`. Topic `repo:<id>` for repo status comes later.
 
 ## 11. Security (local, single user)
 
@@ -277,6 +280,7 @@ WebSocket `/ws`: the client sends `{ type: "subscribe", topic: "update:<id>" }` 
 - The server prints a sign-in link with `?token=...`. The UI exchanges it once (`POST /api/session`) for an `HttpOnly; SameSite=Strict` cookie that carries the token, then removes it from the address bar. REST and WebSocket both require the cookie; only `GET /api/health` and `POST /api/session` are public.
 - `Host` must be the loopback address with the server port (against DNS rebinding). `Origin`, when present, must be the server itself or the configured dev origin (`FACTORY_DEV_WEB_ORIGIN`). No CORS headers are sent: in development the Angular dev server proxies `/api` and `/ws`.
 - Child processes only through `execFile`/`spawn` with argument arrays.
+- A repo's setup command runs on the user's machine with the user's rights, and is trusted like the repo: `npm ci` also runs its install scripts. Only the user can set it, from the project page; it is never read from repo files. It is one program name plus plain arguments, checked when saved and again when run. The program is looked up only in absolute `PATH` folders outside the worktree and started by absolute path, never through a shell (ADR 0009). Changes and results go to `audit_log`.
 - Every repo path is resolved with `realpath` and must be inside an allowed root. Worktrees live in the app data folder.
 - The app never reads Claude credential files and never passes tokens to the agent.
 - Secrets: `.env*` files are denied to agents via repo settings (seed template). Logs redact values that look like keys.

@@ -65,6 +65,8 @@ export const repos = sqliteTable(
     path: text('path').notNull(),
     name: text('name').notNull(),
     baseBranch: text('base_branch').notNull(),
+    /** Checked by `parseSetupCommand` when saved and again when run (ADR 0009). */
+    setupCommand: text('setup_command'),
     ...timestamps,
   },
   (table) => [uniqueIndex('repos_project_path').on(table.projectId, table.path)],

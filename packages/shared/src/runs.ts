@@ -27,6 +27,9 @@ export type RunPermissionMode = z.infer<typeof RunPermissionMode>;
 export const EndReason = z.enum(['done', 'error', 'interrupted', 'budget', 'stopped']);
 export type EndReason = z.infer<typeof EndReason>;
 
+/** How much of a setup command's output is kept, from its end. */
+export const SETUP_OUTPUT_MAX_LENGTH = 20_000;
+
 /**
  * Normalized events from an agent driver (design-v0.1 §4.1).
  * A run is one process; it can have several turns, one per user message.
@@ -39,6 +42,22 @@ export const RunEvent = z.discriminatedUnion('type', [
     cwd: z.string(),
     claudeVersion: z.string(),
     permissionMode: z.string(),
+  }),
+  /** The repo's setup command started in the worktree, before the agent (ADR 0009). */
+  z.object({ type: z.literal('setup.started'), command: z.string() }),
+  /** Live output of the setup command. Sent but not stored; `setup.ended` keeps the end of it. */
+  z.object({ type: z.literal('setup.output'), text: z.string() }),
+  /** The setup command ended. The agent starts only when `ok`. */
+  z.object({
+    type: z.literal('setup.ended'),
+    ok: z.boolean(),
+    /** Null when the command did not start, or was ended by the app or a signal. */
+    exitCode: z.number().nullable(),
+    durationMs: z.number(),
+    /** Why it failed. Null when `ok`. */
+    error: z.string().nullable(),
+    /** The last `SETUP_OUTPUT_MAX_LENGTH` characters of output. */
+    output: z.string(),
   }),
   /** A message the user sent to the agent: the first prompt or a steer message. */
   z.object({ type: z.literal('user.message'), text: z.string() }),
@@ -206,7 +225,7 @@ export const WsTopicMessage = z.discriminatedUnion('type', [
     type: z.literal('run.event'),
     topic: WsTopic,
     runId: z.number().int(),
-    /** Null for streaming deltas, which are sent live but not stored. */
+    /** Null for streaming deltas and setup output, which are sent live but not stored. */
     seq: z.number().int().nullable(),
     event: RunEvent,
     at: z.string(),

@@ -35,6 +35,8 @@ export interface BuildAppOptions {
   driver?: AgentDriver;
   /** How long a permission request waits for the user. Default: 10 minutes. */
   permissionTimeoutMs?: number;
+  /** How long a repo's setup command may take. Default: 10 minutes. */
+  setupTimeoutMs?: number;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -68,6 +70,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     hub,
     undefined,
     options.permissionTimeoutMs,
+    options.setupTimeoutMs,
   );
   // Runs cannot outlive the process that started them: close the ones left open.
   for (const run of runs.recover()) {

@@ -1,4 +1,11 @@
-import type { EndReason, RunEvent, RunKind, RunEventRecord, RunStatus } from '@factory/shared';
+import {
+  SETUP_OUTPUT_MAX_LENGTH,
+  type EndReason,
+  type RunEvent,
+  type RunEventRecord,
+  type RunKind,
+  type RunStatus,
+} from '@factory/shared';
 import type { ChipTone } from '../../shared/update-state';
 
 /**
@@ -10,9 +17,11 @@ export interface RunLog {
   lastSeq: number;
   /** Streaming assistant text by message id, until its final `message` event arrives. */
   streaming: ReadonlyMap<string, string>;
+  /** Live output of the setup command, until `setup.ended` brings the stored end of it. */
+  setupOutput: string;
 }
 
-export const EMPTY_LOG: RunLog = { events: [], lastSeq: 0, streaming: new Map() };
+export const EMPTY_LOG: RunLog = { events: [], lastSeq: 0, streaming: new Map(), setupOutput: '' };
 
 export function logFrom(events: RunEventRecord[]): RunLog {
   return addStored(EMPTY_LOG, events);
@@ -34,6 +43,7 @@ export function addStored(log: RunLog, records: RunEventRecord[]): RunLog {
     events: [...log.events, ...fresh],
     lastSeq: fresh.at(-1)!.seq,
     streaming,
+    setupOutput: fresh.some((r) => r.event.type === 'setup.ended') ? '' : log.setupOutput,
   };
 }
 
@@ -46,6 +56,12 @@ export function addDelta(log: RunLog, messageId: string, text: string): RunLog {
   const streaming = new Map(log.streaming);
   streaming.set(messageId, (streaming.get(messageId) ?? '') + text);
   return { ...log, streaming };
+}
+
+/** Appends live output of the setup command, unless it already ended. */
+export function addSetupOutput(log: RunLog, text: string): RunLog {
+  if (log.events.some((r) => r.event.type === 'setup.ended')) return log;
+  return { ...log, setupOutput: (log.setupOutput + text).slice(-SETUP_OUTPUT_MAX_LENGTH) };
 }
 
 export type RunItem =
@@ -61,8 +77,24 @@ export type RunItem =
       denied: string | null;
     }
   | PermissionItem
+  | SetupItem
   | { kind: 'turn'; key: string; reason: EndReason; costUsd: number; durationMs: number }
   | { kind: 'ended'; key: string; reason: EndReason; error: string | null };
+
+/** The repo's setup command, which runs before the agent. */
+export interface SetupItem {
+  kind: 'setup';
+  key: string;
+  command: string;
+  output: string;
+  /** Null while it runs, or if the server stopped before it ended. */
+  result: { ok: boolean; durationMs: number; error: string | null } | null;
+}
+
+/** The setup command has started and has not ended. */
+export function isSettingUp(items: readonly RunItem[]): boolean {
+  return items.some((i) => i.kind === 'setup' && i.result === null);
+}
 
 /** A permission request and, once answered, its answer. */
 export interface PermissionItem {
@@ -146,6 +178,7 @@ export function runItems(log: RunLog): RunItem[] {
   const items: RunItem[] = [];
   const tools = new Map<string, Extract<RunItem, { kind: 'tool' }>>();
   const permissions = new Map<string, PermissionItem>();
+  let setup: SetupItem | null = null;
   let cwd: string | null = null;
   let userMessages = 0;
 
@@ -154,6 +187,22 @@ export function runItems(log: RunLog): RunItem[] {
     switch (event.type) {
       case 'run.started':
         cwd = event.cwd;
+        break;
+      case 'setup.started':
+        setup = {
+          kind: 'setup',
+          key,
+          command: event.command,
+          output: log.setupOutput,
+          result: null,
+        };
+        items.push(setup);
+        break;
+      case 'setup.ended':
+        if (setup) {
+          setup.output = event.output;
+          setup.result = { ok: event.ok, durationMs: event.durationMs, error: event.error };
+        }
         break;
       case 'user.message':
         items.push({ kind: 'user', key, text: event.text, prompt: userMessages === 0 });

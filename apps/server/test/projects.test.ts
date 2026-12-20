@@ -6,10 +6,12 @@ import type {
   Repo,
   RepoStatus,
 } from '@factory/shared';
+import { eq } from 'drizzle-orm';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ExecFn } from '../src/claude/cli';
+import { auditLog } from '../src/db/schema';
 import { cleanupTemp, makeApp, makeRepo, tempDir, type TestApp } from './helpers';
 
 describe('settings, projects and repos API', () => {
@@ -164,6 +166,64 @@ describe('settings, projects and repos API', () => {
 
       expect((await addRepo(path)).statusCode).toBe(201);
       expect((await addRepo(path)).statusCode).toBe(409);
+    });
+
+    describe('setup command', () => {
+      let repo: Repo;
+      const patch = (payload: object, id = repo.id) =>
+        t.call({ method: 'PATCH', url: `/api/repos/${id}`, payload });
+      const saved = async () =>
+        (await t.call({ method: 'GET', url: `/api/projects/${projectId}` })).json<ProjectDetail>()
+          .repos[0]!.setupCommand;
+
+      beforeEach(async () => {
+        repo = (await addRepo(makeRepo(root, 'api'))).json<Repo>();
+      });
+
+      it('is saved, cleared and audited', async () => {
+        expect(repo.setupCommand).toBeNull();
+        const res = await patch({ setupCommand: ' npm ci ' });
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toEqual({ ...repo, setupCommand: 'npm ci' });
+        expect(await saved()).toBe('npm ci');
+
+        // Saving the same value is not a change.
+        expect((await patch({ setupCommand: 'npm ci' })).statusCode).toBe(200);
+        expect((await patch({ setupCommand: '   ' })).json()).toMatchObject({ setupCommand: null });
+        expect(await saved()).toBeNull();
+        await patch({ setupCommand: 'npm ci' });
+        await patch({ setupCommand: null });
+        expect(await saved()).toBeNull();
+
+        const entries = t.db
+          .select()
+          .from(auditLog)
+          .where(eq(auditLog.action, 'repo.setup_command'))
+          .all();
+        const set = { actor: 'user', details: { from: null, to: 'npm ci' } };
+        const cleared = { actor: 'user', details: { from: 'npm ci', to: null } };
+        expect(entries).toMatchObject([set, cleared, set, cleared]);
+        expect(entries[0]!.target).toBe(`repo:${repo.id}`);
+      });
+
+      it('refuses anything but a program name and plain arguments, keeping the saved value', async () => {
+        await patch({ setupCommand: 'npm ci' });
+        for (const setupCommand of [
+          'npm ci && x',
+          'npm "ci"',
+          './setup.sh',
+          'C:\\x.exe',
+          'npm ci\nx',
+          `npm ${'a'.repeat(197)}`,
+          7,
+          undefined,
+        ]) {
+          const res = await patch({ setupCommand });
+          expect(res.statusCode, String(setupCommand)).toBe(400);
+          expect(await saved()).toBe('npm ci');
+        }
+        expect((await patch({ setupCommand: 'npm ci' }, repo.id + 1)).statusCode).toBe(404);
+      });
     });
 
     it('reports git status and removes a repo without touching it on disk', async () => {
