@@ -67,11 +67,17 @@ for await (const chunk of process.stdin) text += chunk;
 const input = JSON.parse(text);
 if (input.permission_mode === 'plan') process.exit(0);
 
-const tree = currentTree();
+let tree = null;
+try {
+  tree = currentTree();
+} catch {
+  // Git could not write the tree (a locked file, for example): check everything.
+}
 const passedFile = gitPath('quality-gate-passed');
 const passed = existsSync(passedFile) ? readFileSync(passedFile, 'utf8').trim() : null;
-if (passed !== null && sameCode(passed, tree)) process.exit(0);
-if (sameCode('master', tree)) process.exit(0);
+if (tree !== null && [passed, 'master'].some((base) => base !== null && sameCode(base, tree))) {
+  process.exit(0);
+}
 
 if (!existsSync(join(cwd, 'node_modules'))) {
   block('Dependencies are not installed here. Run `npm ci`, then finish again.');
@@ -92,4 +98,4 @@ if (failed.length > 0) {
     ].join('\n'),
   );
 }
-writeFileSync(passedFile, `${tree}\n`);
+if (tree !== null) writeFileSync(passedFile, `${tree}\n`);
