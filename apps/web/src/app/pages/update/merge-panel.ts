@@ -11,11 +11,15 @@ import {
 } from '@angular/core';
 import type { GitSummary, Update } from '@factory/shared';
 import { LucideCircleAlert, LucideGitMerge, LucideUpload } from '@lucide/angular';
-import { ApiService, errorMessage } from '../../core/api.service';
+import { ApiService, errorMessage, isServerAway } from '../../core/api.service';
 import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
+
+/** How long to wait for a server that restarts during a merge. */
+const RETRY_MS = 500;
+const RETRIES = 40;
 
 const commitLine = (c: { sha: string; subject: string }) => `${c.sha.slice(0, 7)} ${c.subject}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -167,6 +171,7 @@ export class MergePanel {
   protected readonly git = signal<GitSummary | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly acting = signal<'push' | 'push-base' | 'merge' | null>(null);
+  protected readonly reconnecting = signal(false);
   protected readonly plural = plural;
 
   /** Why the update cannot be merged now, or null. The server checks all of it again. */
@@ -194,11 +199,12 @@ export class MergePanel {
     }
     return null;
   });
-  protected readonly hint = computed(() =>
-    this.acting() === 'merge'
+  protected readonly hint = computed(() => {
+    if (this.reconnecting()) return 'The server restarted. Checking whether the merge was done…';
+    return this.acting() === 'merge'
       ? 'Merging, then deleting the worktree. This can take a moment.'
-      : (this.blocked() ?? 'QA passed. This is the last step.'),
-  );
+      : (this.blocked() ?? 'QA passed. This is the last step.');
+  });
   protected readonly mergedText = computed(() => {
     const u = this.update();
     const worktree = u.worktreePath
@@ -297,7 +303,7 @@ export class MergePanel {
     if (!ok) return;
     this.acting.set('merge');
     try {
-      await this.api.merge(u.id);
+      await this.mergeAndConfirm(u.id);
       this.toast.success('Merged', `${u.key} is in ${g.baseBranch}.`);
       this.stateChanged.emit();
     } catch (error) {
@@ -306,6 +312,40 @@ export class MergePanel {
       void this.reload();
     } finally {
       this.acting.set(null);
+    }
+  }
+
+  /**
+   * The merge changes the repo's files. When that repo runs this server in watch mode, the
+   * server restarts and the answer is lost, so the update's state says what happened.
+   */
+  private async mergeAndConfirm(id: number): Promise<void> {
+    try {
+      await this.api.merge(id);
+    } catch (error) {
+      if (!isServerAway(error)) throw error;
+      this.reconnecting.set(true);
+      try {
+        const update = await this.updateOnceBack(id);
+        if (update.state !== 'merged') {
+          throw new Error('The server restarted before the merge was done. Try again.', {
+            cause: error,
+          });
+        }
+      } finally {
+        this.reconnecting.set(false);
+      }
+    }
+  }
+
+  private async updateOnceBack(id: number): Promise<Update> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.api.getUpdate(id);
+      } catch (error) {
+        if (!isServerAway(error) || attempt === RETRIES) throw error;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      }
     }
   }
 }

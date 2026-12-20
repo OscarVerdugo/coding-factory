@@ -253,12 +253,17 @@ export class ApiService {
   }
 }
 
+/** The request got no answer from the server itself: it is down or restarting behind the dev proxy. */
+export function isServerAway(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && [0, 502, 503, 504].includes(error.status);
+}
+
 /** A message to show the user for a failed API call. */
 export function errorMessage(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
     const body = error.error as Partial<ApiError> | null;
     if (body && typeof body.message === 'string') return body.message;
-    if (error.status === 0) return 'Server not reachable';
+    if (isServerAway(error)) return 'Server not reachable';
     return `Request failed (${error.status})`;
   }
   return error instanceof Error ? error.message : 'Unexpected error';

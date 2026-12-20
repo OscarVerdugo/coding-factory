@@ -12,6 +12,7 @@ import type { Db } from '../db';
 import { settings, users } from '../db/schema';
 import { HttpError, parseInput } from '../http/errors';
 import type { TopicHub } from '../runs/hub';
+import { toSettings } from '../services/owner';
 import { sessionCookie } from '../http/security';
 import { tokensMatch } from '../token';
 
@@ -44,11 +45,7 @@ export async function systemRoutes(
     if (!row) throw new HttpError('internal', 'Owner settings are missing');
     return {
       user: { id: user.id, name: user.name },
-      settings: {
-        allowedRoots: row.allowedRoots,
-        worktreesDir: row.worktreesDir,
-        defaultModel: row.defaultModel,
-      },
+      settings: toSettings(row),
     };
   });
 

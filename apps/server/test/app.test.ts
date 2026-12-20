@@ -98,7 +98,12 @@ describe('server app', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       user: { id: 1, name: 'tester' },
-      settings: { allowedRoots: [], worktreesDir: null, defaultModel: null },
+      settings: {
+        allowedRoots: [],
+        worktreesDir: null,
+        defaultModel: null,
+        autoPermissions: false,
+      },
     });
   });
 

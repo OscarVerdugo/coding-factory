@@ -97,6 +97,48 @@ function pendingRequest(detail: RunDetail): Extract<RunEvent, { type: 'permissio
   return request;
 }
 
+describe('automatic permissions setting', () => {
+  it('is off by default; on, runs that write code use auto mode and keep the deny rules', async () => {
+    const { t, driver, update } = await approvedUpdate(['text-only', 'text-only', 'text-only']);
+    const mode = (i: number) => {
+      const args = driver.processes[i]!.args;
+      return args[args.indexOf('--permission-mode') + 1];
+    };
+    const first = await startRun(t, update.id);
+    await waitFor(t, update.id, first.id, isEnded);
+    expect(mode(0)).toBe('acceptEdits');
+
+    const res = await t.call({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { autoPermissions: true },
+    });
+    expect(res.json()).toMatchObject({ autoPermissions: true });
+
+    const fix = await t.call({
+      method: 'POST',
+      url: `/api/updates/${update.id}/review/request-changes`,
+      payload: { comment: 'Add Sunday' },
+    });
+    expect(fix.statusCode, fix.body).toBe(201);
+    await waitFor(t, update.id, fix.json<Run>().id, isEnded);
+    expect(mode(1)).toBe('auto');
+
+    t.db
+      .update(updatesTable)
+      .set({ state: 'spec_approved' })
+      .where(eq(updatesTable.id, update.id))
+      .run();
+    const again = await startRun(t, update.id);
+    await waitFor(t, update.id, again.id, isEnded);
+    expect(mode(2)).toBe('auto');
+    // What auto mode does not decide still reaches the user, and git push stays denied.
+    expect(driver.processes[2]!.args).toEqual(
+      expect.arrayContaining(['--permission-prompt-tool', 'stdio', 'Bash(git push:*)']),
+    );
+  });
+});
+
 describe('permission bridge', () => {
   it('asks the user over stdio and applies an allow; the agent goes on', async () => {
     const { t, driver, update } = await approvedUpdate(['permission-allow']);

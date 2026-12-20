@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `auto_permissions` integer DEFAULT false NOT NULL;

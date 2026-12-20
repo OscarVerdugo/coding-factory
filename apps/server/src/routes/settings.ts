@@ -14,7 +14,7 @@ import { settings } from '../db/schema';
 import { listFolders } from '../fs/browser';
 import { canonicalRoot } from '../fs/paths';
 import { HttpError, parseInput } from '../http/errors';
-import { audit, getOwner, getSettings } from '../services/owner';
+import { audit, getOwner, getSettings, toSettings } from '../services/owner';
 
 const FsListQuery = z.object({ path: z.string().min(1).optional() });
 
@@ -43,15 +43,15 @@ export async function settingsRoutes(
       changes.worktreesDir = body.worktreesDir === null ? null : resolve(body.worktreesDir);
     }
     if (body.defaultModel !== undefined) changes.defaultModel = body.defaultModel;
+    if (body.autoPermissions !== undefined) changes.autoPermissions = body.autoPermissions;
 
     db.update(settings).set(changes).where(eq(settings.userId, owner.id)).run();
     const row = getSettings(db, owner.id);
-    audit(db, owner.id, 'settings.update', 'settings', { fields: Object.keys(body) });
-    return {
-      allowedRoots: row.allowedRoots,
-      worktreesDir: row.worktreesDir,
-      defaultModel: row.defaultModel,
-    };
+    audit(db, owner.id, 'settings.update', 'settings', {
+      fields: Object.keys(body),
+      ...(body.autoPermissions !== undefined ? { autoPermissions: body.autoPermissions } : {}),
+    });
+    return toSettings(row);
   });
 
   app.get('/api/fs/list', async (request): Promise<FsListResponse> => {
