@@ -4,7 +4,7 @@ Status: draft for review (2026-12-16).
 
 ## 1. Goal
 
-Take **one update** from idea to merge **without opening a terminal**. The update is a small change, described by a spec, in one repo.
+Take **one update** from idea to merge **without opening a terminal**. The update is a small change, described by a spec, in one repo or, since CF-7, in a main repo plus linked repos of the same project (ADR 0011).
 
 Done for v0.1 means:
 - The author uses the app for their daily work on at least one real project.

@@ -102,6 +102,8 @@ export function buildCliArgs(input: StartRunInput, resumeSessionId?: string): st
   if (input.disallowedTools !== undefined && input.disallowedTools.length > 0) {
     args.push('--disallowedTools', ...input.disallowedTools);
   }
+  // Linked repos of a multi-repo update (ADR 0011). One flag per folder: paths can contain spaces.
+  for (const dir of input.additionalDirs ?? []) args.push('--add-dir', dir);
   if (input.jsonSchema !== undefined) args.push('--json-schema', JSON.stringify(input.jsonSchema));
   if (input.appendSystemPrompt !== undefined)
     args.push('--append-system-prompt', input.appendSystemPrompt);

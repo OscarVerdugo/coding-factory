@@ -12,19 +12,23 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { Db } from '../db';
-import { projects, repos, updates } from '../db/schema';
+import { projects, repos, updateRepos, updates } from '../db/schema';
 import { resolveInsideRoots } from '../fs/paths';
 import { gitErrorLine, removeWorktree } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
 import { audit, getOwner, getSettings } from '../services/owner';
 import { riskFromSpec, sha256 } from '../services/specs';
 import {
+  checkLinkedRepoIds,
   findUpdate as findOwned,
   readSpec,
+  setLinkedRepos,
+  setTargetWorktree,
   setUpdate as setRow,
   specFile,
   startSpecFiles,
   toUpdate,
+  updateTargets,
 } from '../services/updates';
 import type { RunManager } from '../runs/run-manager';
 import { draftQuestions } from './runs';
@@ -70,7 +74,7 @@ export async function updateRoutes(
       .where(eq(updates.projectId, id))
       .orderBy(updates.number)
       .all();
-    return rows.map(({ update, repo }) => toUpdate(update, repo));
+    return rows.map(({ update, repo }) => toUpdate(db, update, repo));
   });
 
   app.post('/api/projects/:id/updates', async (request, reply) => {
@@ -91,6 +95,8 @@ export async function updateRoutes(
         .where(and(eq(repos.id, body.repoId), eq(repos.projectId, id)))
         .get();
       if (!repo) throw new HttpError('bad_request', `Repo ${body.repoId} is not in this project`);
+      const linkedRepoIds = body.linkedRepoIds ?? [];
+      checkLinkedRepoIds(db, id, repo.id, linkedRepoIds);
 
       const number = project.nextNumber;
       tx.update(projects)
@@ -109,18 +115,24 @@ export async function updateRoutes(
         })
         .returning()
         .get();
+      for (const repoId of linkedRepoIds) {
+        tx.insert(updateRepos).values({ updateId: update.id, repoId }).run();
+      }
       return { update, repo };
     });
 
-    audit(db, owner.id, 'update.create', `update:${update.id}`, { key: update.key });
-    return reply.code(201).send(toUpdate(update, repo));
+    audit(db, owner.id, 'update.create', `update:${update.id}`, {
+      key: update.key,
+      ...(body.linkedRepoIds?.length ? { linkedRepoIds: body.linkedRepoIds } : {}),
+    });
+    return reply.code(201).send(toUpdate(db, update, repo));
   });
 
   app.get('/api/updates/:id', async (request): Promise<Update> => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
     const { update, repo } = findUpdate(owner.id, id);
-    return toUpdate(update, repo);
+    return toUpdate(db, update, repo);
   });
 
   app.patch('/api/updates/:id', async (request): Promise<Update> => {
@@ -131,13 +143,17 @@ export async function updateRoutes(
     if (update.state === 'discarded' || update.state === 'merged') {
       throw new HttpError('conflict', `${update.key} is ${update.state} and can no longer change`);
     }
-    const row = setUpdate(id, {
-      ...(body.title !== undefined ? { title: body.title } : {}),
-      ...(body.notes !== undefined ? { notes: body.notes.trim() } : {}),
-      ...(body.risk !== undefined ? { risk: body.risk } : {}),
+    // One transaction: the linked repos and the fields change together, or not at all.
+    const row = db.transaction(() => {
+      if (body.linkedRepoIds !== undefined) setLinkedRepos(db, update, body.linkedRepoIds);
+      return setUpdate(id, {
+        ...(body.title !== undefined ? { title: body.title } : {}),
+        ...(body.notes !== undefined ? { notes: body.notes.trim() } : {}),
+        ...(body.risk !== undefined ? { risk: body.risk } : {}),
+      });
     });
     audit(db, owner.id, 'update.edit', `update:${id}`, { fields: Object.keys(body) });
-    return toUpdate(row, repo);
+    return toUpdate(db, row, repo);
   });
 
   /**
@@ -153,7 +169,7 @@ export async function updateRoutes(
     }
 
     const row = await startSpecFiles(db, owner.id, update, repo, defaultWorktreesDir);
-    return toUpdate(row, repo);
+    return toUpdate(db, row, repo);
   });
 
   /** The agent's last draft, while the user can still answer it. */
@@ -231,7 +247,7 @@ export async function updateRoutes(
       hash: spec.hash,
       ...(row.risk !== update.risk ? { risk: { from: update.risk, to: row.risk } } : {}),
     });
-    return toUpdate(row, repo);
+    return toUpdate(db, row, repo);
   });
 
   /** Any open state → discarded. Removes the worktree (uncommitted files included), keeps the branch. */
@@ -245,16 +261,29 @@ export async function updateRoutes(
     if (update.state === 'running' || runs.isUpdateBusy(update.id)) {
       throw new HttpError('conflict', `An agent is working on ${update.key}. Stop the run first.`);
     }
-    if (update.worktreePath !== null && existsSync(update.worktreePath)) {
-      const repoPath = resolveInsideRoots(repo.path, getSettings(db, owner.id).allowedRoots);
-      try {
-        await removeWorktree(repoPath, update.worktreePath);
-      } catch (error) {
-        throw new HttpError('conflict', `Could not remove the worktree: ${gitErrorLine(error)}`);
+    // Linked repos first, the main one last: the update keeps its worktree until the end.
+    const targets = updateTargets(db, update, repo).reverse();
+    for (const target of targets) {
+      if (target.worktreePath !== null && existsSync(target.worktreePath)) {
+        const roots = getSettings(db, owner.id).allowedRoots;
+        const repoPath = resolveInsideRoots(target.repo.path, roots);
+        try {
+          await removeWorktree(repoPath, target.worktreePath);
+        } catch (error) {
+          throw new HttpError(
+            'conflict',
+            `Could not remove the worktree of ${target.repo.name}: ${gitErrorLine(error)}`,
+          );
+        }
       }
+    }
+    // Recorded once every worktree is gone: after a failure the update keeps them all, and
+    // discarding again skips the folders already removed.
+    for (const target of targets) {
+      if (target.linkId !== null) setTargetWorktree(db, id, target, { worktreePath: null });
     }
     const row = setUpdate(id, { state: 'discarded', worktreePath: null });
     audit(db, owner.id, 'update.discard', `update:${id}`, { branch: update.branch });
-    return toUpdate(row, repo);
+    return toUpdate(db, row, repo);
   });
 }

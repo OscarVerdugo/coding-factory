@@ -14,3 +14,4 @@ One file per decision: context, decision, consequences. To change a decision, ad
 | [0008](0008-automatic-permissions.md) | Automatic permissions use the CLI's auto mode | Accepted |
 | [0009](0009-setup-commands-without-a-shell.md) | Setup commands of new worktrees start without a shell | Accepted |
 | [0010](0010-one-lean-session-per-update.md) | One lean session per update: spec and code share it, and the code run writes the checklist | Accepted |
+| [0011](0011-multi-repo-updates.md) | Multi-repo updates: a main repo plus linked repos, checked together before the merge | Accepted |

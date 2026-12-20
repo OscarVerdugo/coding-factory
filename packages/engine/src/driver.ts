@@ -11,6 +11,8 @@ export interface AgentDriver {
 export interface StartRunInput {
   /** The update's worktree. */
   cwd: string;
+  /** More folders the agent can read and edit: the worktrees of the linked repos (ADR 0011). */
+  additionalDirs?: readonly string[];
   /** First user message, built from the spec and the run kind. */
   prompt: string;
   permissionMode: RunPermissionMode;

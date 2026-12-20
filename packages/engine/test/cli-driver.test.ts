@@ -96,6 +96,21 @@ describe('buildCliArgs', () => {
     expect(buildCliArgs({ ...input, allowedTools: [] })).not.toContain('--allowedTools');
   });
 
+  it('passes one --add-dir per linked worktree, paths with spaces kept whole', () => {
+    const args = buildCliArgs({
+      ...input,
+      additionalDirs: ['/w/2/CF-1', '/w/my repos/3/CF-1'],
+    });
+    const first = args.indexOf('--add-dir');
+    expect(args.slice(first, first + 4)).toEqual([
+      '--add-dir',
+      '/w/2/CF-1',
+      '--add-dir',
+      '/w/my repos/3/CF-1',
+    ]);
+    expect(buildCliArgs(input)).not.toContain('--add-dir');
+  });
+
   it('adds resume, model, budget and system prompt when given', () => {
     const args = buildCliArgs(
       {

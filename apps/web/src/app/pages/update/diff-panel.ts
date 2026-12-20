@@ -23,6 +23,7 @@ import { DiffView, type DiffMode } from '../../editor/diff-view';
 import { UiButton } from '../../ui/button';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
+import { RepoSelect } from './repo-select';
 
 const STATUS_LETTER: Record<DiffFile['status'], { letter: string; tone: string; label: string }> = {
   added: { letter: 'A', tone: 'ok', label: 'Added' },
@@ -41,6 +42,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   selector: 'app-diff-panel',
   imports: [
     DiffView,
+    RepoSelect,
     UiButton,
     UiEmptyState,
     LucideCheck,
@@ -56,6 +58,12 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
     <section class="panel diff" aria-labelledby="diff-title">
       <div class="panel__header diff__header">
         <h2 class="panel__title" id="diff-title">Changes</h2>
+        <app-repo-select
+          selectId="diff-repo"
+          [update]="u"
+          [selected]="repoId()"
+          (changed)="switchRepo($event)"
+        />
         @if (diff(); as d) {
           <span class="mono subtle diff__branch truncate" [title]="d.branch + ' → ' + d.baseBranch">
             {{ d.branch }} → {{ d.baseBranch }}
@@ -218,6 +226,9 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
             [value]="commitMessage()"
             (input)="commitMessage.set($any($event.target).value)"
           />
+          @if (otherChanges(); as others) {
+            <span class="subtle mono commit__others">Includes {{ others }}</span>
+          }
           <button
             ui-button
             type="submit"
@@ -415,6 +426,11 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
       display: flex;
       gap: var(--space-2);
     }
+    .commit__others {
+      align-self: center;
+      font-size: var(--text-xs);
+      white-space: nowrap;
+    }
     .commit__input {
       flex: 1;
       min-width: 0;
@@ -465,6 +481,8 @@ export class DiffPanel {
   /** The update's state changed on the server (commit, approve, a fix run started). */
   readonly stateChanged = output<void>();
 
+  /** The repo shown, for a multi-repo update. Undefined = the main repo. */
+  protected readonly repoId = signal<number | undefined>(undefined);
   protected readonly diff = signal<UpdateDiff | null>(null);
   protected readonly git = signal<GitSummary | null>(null);
   protected readonly error = signal<string | null>(null);
@@ -489,8 +507,15 @@ export class DiffPanel {
     }
     return { additions, deletions };
   });
+  /** Uncommitted files of the whole update: Commit takes those of every repo (ADR 0011). */
   protected readonly uncommitted = computed(
-    () => this.diff()?.files.filter((f) => f.uncommitted).length ?? 0,
+    () =>
+      (this.diff()?.files.filter((f) => f.uncommitted).length ?? 0) +
+      (this.git()?.otherUncommitted ?? []).reduce((sum, other) => sum + other.files, 0),
+  );
+  /** Other repos of the update with uncommitted files, named next to Commit. */
+  protected readonly otherChanges = computed(() =>
+    (this.git()?.otherUncommitted ?? []).map((other) => other.repoName).join(', '),
   );
   protected readonly selectedFile = computed(
     () => this.diff()?.files.find((f) => f.path === this.selected()) ?? null,
@@ -518,6 +543,13 @@ export class DiffPanel {
     });
   }
 
+  protected switchRepo(repoId: number | undefined): void {
+    this.repoId.set(repoId);
+    this.selected.set(null);
+    this.content.set(null);
+    void this.reload();
+  }
+
   protected async reload(): Promise<void> {
     const u = this.update();
     const seq = ++this.loadSeq;
@@ -525,8 +557,8 @@ export class DiffPanel {
     this.error.set(null);
     try {
       const [diff, git] = await Promise.all([
-        this.api.getDiff(u.id),
-        u.branch ? this.api.getGitSummary(u.id) : Promise.resolve(null),
+        this.api.getDiff(u.id, this.repoId()),
+        u.branch ? this.api.getGitSummary(u.id, this.repoId()) : Promise.resolve(null),
       ]);
       if (seq !== this.loadSeq) return;
       this.diff.set(diff);
@@ -551,7 +583,7 @@ export class DiffPanel {
     this.content.set(null);
     this.fileError.set(null);
     try {
-      const content = await this.api.getDiffFile(this.update().id, path);
+      const content = await this.api.getDiffFile(this.update().id, path, this.repoId());
       if (this.selected() === path) this.content.set(content);
     } catch (error) {
       if (this.selected() === path) this.fileError.set(errorMessage(error));
