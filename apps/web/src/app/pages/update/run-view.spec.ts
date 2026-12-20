@@ -7,6 +7,7 @@ import {
   addStored,
   formatCost,
   formatElapsed,
+  formatLongDuration,
   isSettingUp,
   limitWarning,
   liveStatus,
@@ -200,6 +201,22 @@ describe('run log', () => {
     expect(formatCost(0)).toBe('$0.00');
     expect(formatCost(0.00408653)).toBe('$0.0041');
     expect(formatCost(1.234)).toBe('$1.23');
+  });
+
+  it.each([
+    [300, '<1s'],
+    [45_000, '45s'],
+    [59_400, '59s'],
+    [59_900, '1m'],
+    [192_000, '3m 12s'],
+    [119_900, '2m'],
+    [3_599_900, '1h'],
+    [7_500_000, '2h 5m'],
+    [86_390_000, '1d'],
+    [97_200_000, '1d 3h'],
+    [172_799_000, '2d'],
+  ])('formats a long time of %i ms as %s', (ms, expected) => {
+    expect(formatLongDuration(ms)).toBe(expected);
   });
 });
 

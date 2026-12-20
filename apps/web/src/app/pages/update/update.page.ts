@@ -28,6 +28,7 @@ import { ConfirmService } from '../../ui/confirm';
 import { ToastService } from '../../ui/toast';
 import { DiffPanel } from './diff-panel';
 import { MergePanel } from './merge-panel';
+import { MetricsPanel } from './metrics-panel';
 import { QaPanel } from './qa-panel';
 import { RunPanel } from './run-panel';
 import { formatCost, isActive, logFrom, pendingPermissions, runItems } from './run-view';
@@ -55,7 +56,7 @@ const QA_STATES: ReadonlySet<UpdateState> = new Set(['qa', 'ready_to_merge', 'me
 /** States whose next action is in the Merge tab: merging, then pushing the base branch. */
 const MERGE_STATES: ReadonlySet<UpdateState> = new Set(['ready_to_merge', 'merged']);
 
-type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
+type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
 
 @Component({
   selector: 'app-update-page',
@@ -63,6 +64,7 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
     RouterLink,
     DiffPanel,
     MergePanel,
+    MetricsPanel,
     QaPanel,
     Markdown,
     RunPanel,
@@ -266,6 +268,23 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
                 }
               </button>
             }
+            <button
+              ui-button
+              variant="ghost"
+              size="sm"
+              type="button"
+              role="tab"
+              id="tab-metrics"
+              aria-controls="tabpanel-metrics"
+              class="tab"
+              [class.tab--active]="tab() === 'metrics'"
+              [attr.aria-selected]="tab() === 'metrics'"
+              [attr.tabindex]="tab() === 'metrics' ? 0 : -1"
+              (click)="tab.set('metrics')"
+              (keydown)="onTabKey($event)"
+            >
+              Metrics
+            </button>
           </div>
         }
 
@@ -291,6 +310,15 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
                 The diff viewer could not be loaded.
               </p>
             }
+          </div>
+        } @else if (tab() === 'metrics' && u.state !== 'idea') {
+          <div
+            role="tabpanel"
+            id="tabpanel-metrics"
+            class="metrics-tab"
+            aria-labelledby="tab-metrics"
+          >
+            <app-metrics-panel [update]="u" />
           </div>
         } @else if (tab() === 'run' && u.state !== 'idea') {
           <div role="tabpanel" id="tabpanel-run" aria-labelledby="tab-run">
@@ -506,6 +534,8 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
   styles: `
     .tabs {
       display: flex;
+      /* Six tabs do not fit on a narrow screen. */
+      flex-wrap: wrap;
       gap: var(--space-1);
       border-bottom: 1px solid var(--border);
       padding-bottom: var(--space-1);
@@ -516,6 +546,10 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
     .tab--active {
       background: var(--bg-active);
       color: var(--text);
+    }
+    /* A grid item: without this, the run table widens the page instead of scrolling. */
+    .metrics-tab {
+      min-width: 0;
     }
     .crumb-project {
       max-width: 14rem;
@@ -939,6 +973,7 @@ export class UpdatePage {
     if (this.hasDiff()) tabs.push('diff');
     if (this.hasQa()) tabs.push('qa');
     if (this.hasMerge()) tabs.push('merge');
+    tabs.push('metrics');
     const step = event.key === 'ArrowRight' ? 1 : -1;
     const next = tabs[(tabs.indexOf(this.tab()) + step + tabs.length) % tabs.length]!;
     this.tab.set(next);

@@ -11,6 +11,7 @@ import { HttpError } from './http/errors';
 import { registerSecurity } from './http/security';
 import { projectRoutes } from './routes/projects';
 import { gitRoutes } from './routes/git';
+import { metricsRoutes } from './routes/metrics';
 import { qaRoutes } from './routes/qa';
 import { runRoutes } from './routes/runs';
 import { settingsRoutes } from './routes/settings';
@@ -106,6 +107,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
   await app.register(gitRoutes, { db: options.db, runs });
   await app.register(qaRoutes, { db: options.db, runs });
+  await app.register(metricsRoutes, { db: options.db });
   await app.register(settingsRoutes, {
     db: options.db,
     ...(options.claudeExec ? { claudeExec: options.claudeExec } : {}),

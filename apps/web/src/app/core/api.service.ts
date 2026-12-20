@@ -13,6 +13,7 @@ import type {
   QaState,
   RequestChangesRequest,
   UpdateDiff,
+  UpdateMetrics,
   AddRepoRequest,
   ApiError,
   ClaudeCliStatus,
@@ -198,6 +199,10 @@ export class ApiService {
 
   merge(updateId: number): Promise<Update> {
     return firstValueFrom(this.http.post<Update>(`/api/updates/${updateId}/merge`, {}));
+  }
+
+  getMetrics(updateId: number): Promise<UpdateMetrics> {
+    return firstValueFrom(this.http.get<UpdateMetrics>(`/api/updates/${updateId}/metrics`));
   }
 
   getQa(updateId: number): Promise<QaChecklist> {
