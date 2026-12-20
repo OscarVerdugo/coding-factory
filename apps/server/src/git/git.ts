@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -205,10 +206,45 @@ export async function addWorktree(
   });
 }
 
+/** The repo's linked worktree at `path`, as git lists it. Null when there is none. */
+async function linkedWorktree(
+  repo: string,
+  path: string,
+): Promise<{ listed: string; locked: boolean } | null> {
+  const output = await runGit(repo, ['worktree', 'list', '--porcelain']);
+  const folder = realpathSync.native(path);
+  // The first entry is the repo itself: never a candidate for removal.
+  for (const block of output.split(/\r?\n\r?\n/).slice(1)) {
+    const lines = block.split(/\r?\n/);
+    const listed = lines.find((l) => l.startsWith('worktree '))?.slice('worktree '.length);
+    if (listed === undefined) continue;
+    try {
+      if (realpathSync.native(listed) !== folder) continue;
+    } catch {
+      continue; // The folder is gone.
+    }
+    return { listed, locked: lines.some((l) => /^locked\b/.test(l)) };
+  }
+  return null;
+}
+
 /**
  * Removes the worktree folder and its git bookkeeping. The branch is kept.
- * `--force` drops uncommitted files in the worktree: callers confirm that with the user first.
+ * Uncommitted files in the worktree are lost: callers confirm that with the user first.
+ *
+ * The folder is deleted here, not by git: on Windows `git worktree remove` follows junctions
+ * and deletes what they point to, also outside the worktree (checked with git 2.49). npm links
+ * workspaces with junctions. Node removes the link and leaves its target alone.
  */
 export async function removeWorktree(repo: string, path: string): Promise<void> {
-  await runGit(repo, ['worktree', 'remove', '--force', path], { timeoutMs: 60_000 });
+  const worktree = await linkedWorktree(repo, path);
+  if (worktree === null) throw new Error(`Not a worktree of this repo: ${path}`);
+  if (worktree.locked) throw new Error(`The worktree is locked: ${path}`);
+  await rm(realpathSync.native(path), {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 200,
+  });
+  await runGit(repo, ['worktree', 'remove', '--force', worktree.listed]);
 }
