@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type { Run, Spec, Update } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
-import { LIVE_SOCKET_FACTORY } from '../../core/live.service';
+import { LIVE_SOCKET_FACTORY, type LiveSocket } from '../../core/live.service';
 import { ToastService } from '../../ui/toast';
 import { UpdatePage } from './update.page';
 
@@ -36,12 +36,29 @@ const DRAFT: Update = {
 
 const SPEC: Spec = { content: '# VBA-2: Book by phone\n', hash: 'a'.repeat(64), approved: false };
 
+const RUN: Run = {
+  id: 1,
+  updateId: 5,
+  kind: 'implement',
+  status: 'done',
+  sessionId: null,
+  model: null,
+  claudeVersion: null,
+  costUsdEstimate: 0,
+  numTurns: 1,
+  durationMs: 1000,
+  endMessage: null,
+  startedAt: '2026-12-17T00:00:00.000Z',
+  endedAt: '2026-12-17T00:00:01.000Z',
+};
+
 function text(el: HTMLElement): string {
   return el.textContent?.replace(/\s+/g, ' ') ?? '';
 }
 
 describe('UpdatePage', () => {
   let http: HttpTestingController;
+  let socket: LiveSocket;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -52,14 +69,15 @@ describe('UpdatePage', () => {
         provideRouter([]),
         {
           provide: LIVE_SOCKET_FACTORY,
-          useValue: () => ({
-            readyState: 0,
-            onopen: null,
-            onclose: null,
-            onmessage: null,
-            send: () => undefined,
-            close: () => undefined,
-          }),
+          useValue: () =>
+            (socket = {
+              readyState: 0,
+              onopen: null,
+              onclose: null,
+              onmessage: null,
+              send: () => undefined,
+              close: () => undefined,
+            }),
         },
       ],
     });
@@ -270,5 +288,130 @@ describe('UpdatePage', () => {
       expect(el.querySelector('#spec-editor')).toBeNull();
     });
     fixture.destroy();
+  });
+
+  describe('total cost', () => {
+    const details = (el: HTMLElement) =>
+      el.querySelector<HTMLElement>('section[aria-labelledby="details-title"]')!;
+    const costValue = (el: HTMLElement) =>
+      [...details(el).querySelectorAll('dl > div')]
+        .find((d) => d.querySelector('dt')?.textContent?.trim() === 'Cost')
+        ?.querySelector<HTMLElement>('dd');
+
+    /** Opens update 5 on the Spec tab; returns once the page has used the list of runs. */
+    async function open(runs: Run[]) {
+      const fixture = TestBed.createComponent(UpdatePage);
+      fixture.componentRef.setInput('id', 5);
+      fixture.detectChanges();
+      (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+      (await nextRequest(http, '/api/updates/5/runs')).flush(runs);
+      // The spec is requested after the runs are handled.
+      (await nextRequest(http, '/api/updates/5/spec')).flush(SPEC);
+      fixture.detectChanges();
+      return { fixture, el: fixture.nativeElement as HTMLElement };
+    }
+
+    const runEnded = (run: Run) =>
+      socket.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'run.changed', topic: 'update:5', run }),
+        }),
+      );
+
+    it('adds up the runs of every kind and says it is an estimate', async () => {
+      const { fixture, el } = await open([
+        { ...RUN, id: 1, kind: 'spec', costUsdEstimate: 0.1 },
+        { ...RUN, id: 2, kind: 'implement', costUsdEstimate: 1.2 },
+        { ...RUN, id: 3, kind: 'fix', costUsdEstimate: 0.3 },
+        { ...RUN, id: 4, kind: 'qa_gen', costUsdEstimate: 0.05 },
+      ]);
+      expect(costValue(el)?.textContent?.trim()).toBe('$1.65 est.');
+      expect(costValue(el)?.querySelector('[title]')?.getAttribute('title')).toBe(
+        'Estimate at list prices from the CLI; not a bill under a subscription',
+      );
+      fixture.destroy();
+    });
+
+    it('counts runs that failed or were stopped', async () => {
+      const { fixture, el } = await open([
+        { ...RUN, id: 1, status: 'error', costUsdEstimate: 0.2 },
+        { ...RUN, id: 2, status: 'stopped', costUsdEstimate: 0.4 },
+        { ...RUN, id: 3, status: 'done', costUsdEstimate: 1 },
+      ]);
+      expect(costValue(el)?.textContent?.trim()).toBe('$1.60 est.');
+      fixture.destroy();
+    });
+
+    it('shows no cost without runs, and $0.00 when the runs add up to 0', async () => {
+      const none = await open([]);
+      expect(text(details(none.el))).toContain('Risk');
+      expect(costValue(none.el)).toBeUndefined();
+      expect(text(details(none.el))).not.toContain('$0.00');
+      none.fixture.destroy();
+
+      const free = await open([RUN]);
+      expect(costValue(free.el)?.textContent?.trim()).toBe('$0.00 est.');
+      free.fixture.destroy();
+    });
+
+    it('updates the total when a run ends', async () => {
+      const first: Run = { ...RUN, kind: 'spec', costUsdEstimate: 0.1 };
+      const { fixture, el } = await open([first]);
+      expect(costValue(el)?.textContent?.trim()).toBe('$0.10 est.');
+
+      const second: Run = { ...RUN, id: 2, costUsdEstimate: 0.25 };
+      runEnded(second);
+      (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+      (await nextRequest(http, '/api/updates/5/runs')).flush([first, second]);
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(costValue(el)?.textContent?.trim()).toBe('$0.35 est.');
+      });
+      fixture.destroy();
+    });
+
+    it('keeps the last total when the runs cannot be loaded', async () => {
+      const run: Run = { ...RUN, costUsdEstimate: 0.1 };
+      const { fixture, el } = await open([run]);
+
+      runEnded(run);
+      (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+      (await nextRequest(http, '/api/updates/5/runs')).flush(null, {
+        status: 500,
+        statusText: 'Error',
+      });
+      // Sent after the failure is handled.
+      (await nextRequest(http, '/api/updates/5/spec')).flush(SPEC);
+      fixture.detectChanges();
+      expect(costValue(el)?.textContent?.trim()).toBe('$0.10 est.');
+      fixture.destroy();
+    });
+
+    it('does not carry the total, or a late answer, over to another update', async () => {
+      const run: Run = { ...RUN, costUsdEstimate: 0.1 };
+      const { fixture, el } = await open([run]);
+      expect(costValue(el)?.textContent?.trim()).toBe('$0.10 est.');
+
+      runEnded(run);
+      (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+      const late = await nextRequest(http, '/api/updates/5/runs');
+
+      fixture.componentRef.setInput('id', 6);
+      fixture.detectChanges();
+      (await nextRequest(http, '/api/updates/6')).flush({ ...DRAFT, id: 6, key: 'VBA-3' });
+      const runs = await nextRequest(http, '/api/updates/6/runs');
+      fixture.detectChanges();
+      expect(text(el)).toContain('VBA-3');
+      expect(costValue(el)).toBeUndefined();
+
+      runs.flush([]);
+      (await nextRequest(http, '/api/updates/6/spec')).flush(SPEC);
+      late.flush([run]);
+      // Let the late answer go through its promise chain.
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+      expect(costValue(el)).toBeUndefined();
+      fixture.destroy();
+    });
   });
 });

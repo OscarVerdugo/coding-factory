@@ -29,7 +29,7 @@ import { ToastService } from '../../ui/toast';
 import { DiffPanel } from './diff-panel';
 import { QaPanel } from './qa-panel';
 import { RunPanel } from './run-panel';
-import { isActive, logFrom, pendingPermissions, runItems } from './run-view';
+import { formatCost, isActive, logFrom, pendingPermissions, runItems } from './run-view';
 import { Markdown } from '../../shared/markdown';
 
 /** States in which the spec can still be edited (design-v0.1 §5). */
@@ -136,6 +136,17 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa';
                 </select>
               </dd>
             </div>
+            @if (totalCost() !== null) {
+              <div>
+                <dt>Cost</dt>
+                <dd>
+                  <span
+                    title="Estimate at list prices from the CLI; not a bill under a subscription"
+                    >{{ cost(totalCost()!) }} est.</span
+                  >
+                </dd>
+              </div>
+            }
           </dl>
         </section>
 
@@ -656,8 +667,11 @@ export class UpdatePage {
   protected readonly drafting = signal(false);
   /** Permission requests of the active run waiting for the user. */
   protected readonly waitingOnYou = signal<ReadonlySet<string>>(new Set());
+  /** Estimated cost of every run of the update, failed ones included; null without runs. */
+  protected readonly totalCost = signal<number | null>(null);
   protected readonly busy = signal(false);
 
+  protected readonly cost = formatCost;
   protected readonly risks: readonly Risk[] = ['low', 'medium', 'high'];
   protected readonly riskLabel = RISK_LABEL;
 
@@ -691,6 +705,7 @@ export class UpdatePage {
         this.specRunActive.set(false);
         this.qaRunActive.set(false);
         this.waitingOnYou.set(new Set());
+        this.totalCost.set(null);
         this.stopLive?.();
         // A run that ends changes the update's state and, for a spec draft, the spec itself.
         this.stopLive = this.live.subscribe(`update:${this.id()}`, {
@@ -846,6 +861,11 @@ export class UpdatePage {
   private async loadRunState(updateId: number): Promise<void> {
     try {
       const runs = await this.api.listRuns(updateId);
+      // A slow answer for the previous update: the page already shows another one.
+      if (updateId !== this.id()) return;
+      this.totalCost.set(
+        runs.length === 0 ? null : runs.reduce((sum, r) => sum + r.costUsdEstimate, 0),
+      );
       const active = runs.find((r) => isActive(r.status));
       this.specRunActive.set(active?.kind === 'spec');
       this.qaRunActive.set(active?.kind === 'qa_gen');
