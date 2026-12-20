@@ -140,6 +140,8 @@ export const RunEvent = z.discriminatedUnion('type', [
   /** Usage of one turn. Cost is an estimate from the CLI (list prices), not a bill. */
   z.object({
     type: z.literal('usage'),
+    /** The model that did most of the turn. It can differ from the one asked for: in plan mode the CLI answers with Sonnet instead of Haiku. */
+    model: z.string().optional(),
     inputTokens: z.number(),
     outputTokens: z.number(),
     cacheRead: z.number(),
@@ -259,28 +261,3 @@ export const SendRunMessageRequest = z.object({
   text: z.string().trim().min(1).max(20_000),
 });
 export type SendRunMessageRequest = z.infer<typeof SendRunMessageRequest>;
-
-/** Topics a WebSocket client can subscribe to. */
-export const WsTopic = z.string().regex(/^update:[1-9]\d*$/);
-export type WsTopic = z.infer<typeof WsTopic>;
-
-export const WsClientMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('subscribe'), topic: WsTopic }),
-  z.object({ type: z.literal('unsubscribe'), topic: WsTopic }),
-]);
-export type WsClientMessage = z.infer<typeof WsClientMessage>;
-
-/** Server → client messages on a subscribed topic. */
-export const WsTopicMessage = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('run.event'),
-    topic: WsTopic,
-    runId: z.number().int(),
-    /** Null for streaming deltas, activity and setup output, which are sent live but not stored. */
-    seq: z.number().int().nullable(),
-    event: RunEvent,
-    at: z.string(),
-  }),
-  z.object({ type: z.literal('run.changed'), topic: WsTopic, run: Run }),
-]);
-export type WsTopicMessage = z.infer<typeof WsTopicMessage>;

@@ -52,6 +52,10 @@ const NO_RUNS: UpdateMetrics['runs'] = {
 };
 
 const METRICS: UpdateMetrics = {
+  skills: [
+    { name: 'db-migrations', uses: 2 },
+    { name: 'ui-rules', uses: 1 },
+  ],
   totalTime: { ms: 7_500_000, missing: null },
   runs: {
     kinds: [
@@ -90,6 +94,7 @@ const METRICS: UpdateMetrics = {
 
 /** An open update with a spec and nothing else. */
 const EARLY: UpdateMetrics = {
+  skills: [],
   totalTime: { ms: null, missing: 'not_merged' },
   runs: NO_RUNS,
   qa: {
@@ -185,6 +190,7 @@ describe('MetricsPanel', () => {
     expect(figure('Fix runs')).toBe('2');
     expect(figure('QA now')).toBe('4 passed, 0 failed');
     expect(figure('Failed at least once')).toBe('1');
+    expect(figure('Skills used')).toBe('db-migrations ×2, ui-rules');
     expect(rows()).toEqual([
       ['Implementation', '1', '$1.20 est.', '57,246', '1 pt', '14', '3m 12s'],
       ['Fix', '2', '$0.30 est.', '3,000', '2 pts', '6', '45s'],
@@ -219,6 +225,7 @@ describe('MetricsPanel', () => {
       incomplete: 1,
     };
     await open({
+      skills: [],
       totalTime: { ms: null, missing: 'not_recorded' },
       runs: { kinds: [{ kind: 'implement', ...lost }], total: lost, fixes: 0, active: false },
       qa: {
@@ -246,6 +253,7 @@ describe('MetricsPanel', () => {
     expect(figure('Agent time')).toBe('Not reached yet');
     expect(figure('QA now')).toBe('Not reached yet');
     expect(figure('Failed at least once')).toBe('Not reached yet');
+    expect(figure('Skills used')).toBe('None');
     expect(el.querySelector('table')).toBeNull();
     expect(clean(el)).toContain('No agent runs');
     expect(clean(el)).not.toContain('$0.00');

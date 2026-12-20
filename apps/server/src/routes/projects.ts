@@ -15,6 +15,7 @@ import { and, count, eq, isNotNull, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
+import type { ChatManager } from '../chats/chat-manager';
 import type { Db } from '../db';
 import { projects, repos, updateRepos, updates } from '../db/schema';
 import { childFolders, MAX_ENTRIES } from '../fs/browser';
@@ -52,7 +53,20 @@ function toRepo(row: RepoRow): Repo {
   };
 }
 
-export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
+export async function projectRoutes(
+  app: FastifyInstance,
+  { db, chats }: { db: Db; chats: ChatManager },
+): Promise<void> {
+  /** Deleting a repo deletes its chats: not while an agent answers in one. */
+  function assertNoActiveChat(projectId: number): void {
+    if (chats.isProjectActive(projectId)) {
+      throw new HttpError(
+        'conflict',
+        'The agent is answering in a chat of this project. Stop it first.',
+      );
+    }
+  }
+
   function findProject(userId: number, id: number): ProjectRow {
     const row = db
       .select()
@@ -165,6 +179,7 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     const { id } = parseInput(IdParams, request.params);
     const row = findProject(owner.id, id);
     assertNoWorktrees(eq(updates.projectId, id), 'This project');
+    assertNoActiveChat(id);
     db.delete(projects).where(eq(projects.id, id)).run();
     audit(db, owner.id, 'project.delete', `project:${id}`, { name: row.name });
     return reply.code(204).send();
@@ -298,6 +313,7 @@ export async function projectRoutes(app: FastifyInstance, { db }: { db: Db }): P
     const { id } = parseInput(IdParams, request.params);
     const repo = findRepo(owner.id, id);
     assertNoWorktrees(eq(updates.repoId, id), 'This repo');
+    assertNoActiveChat(repo.projectId);
     // A repo linked to another repo's update can have a worktree too.
     const linked = db
       .select({ key: updates.key })

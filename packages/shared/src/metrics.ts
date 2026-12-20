@@ -62,5 +62,7 @@ export const UpdateMetrics = z.object({
     failedOnce: z.number().int().nullable(),
     failedOnceMissing: MissingReason.nullable(),
   }),
+  /** Skills the agents loaded, the most used first. */
+  skills: z.array(z.object({ name: z.string(), uses: z.number().int() })),
 });
 export type UpdateMetrics = z.infer<typeof UpdateMetrics>;

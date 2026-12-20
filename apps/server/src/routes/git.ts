@@ -33,6 +33,7 @@ import {
 } from '../git/update-git';
 import { HttpError, parseInput } from '../http/errors';
 import type { RunManager } from '../runs/run-manager';
+import type { SkillStore } from '../skills/skill-store';
 import { audit, getOwner } from '../services/owner';
 import {
   codeHash,
@@ -56,6 +57,7 @@ const FileQuery = RepoQuery.extend({ path: z.string().min(1).max(4096) });
 export interface GitRoutesOptions {
   db: Db;
   runs: RunManager;
+  skills: SkillStore;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface GitRoutesOptions {
  */
 export async function gitRoutes(
   app: FastifyInstance,
-  { db, runs }: GitRoutesOptions,
+  { db, runs, skills }: GitRoutesOptions,
 ): Promise<void> {
   /** The update and its repo, owned by the user. Repo folders are checked in `targetsOf`. */
   function load(params: unknown) {
@@ -344,7 +346,7 @@ export async function gitRoutes(
     const items = listQa(db, id);
     const run =
       items.length === 0 && separateQa(update)
-        ? await startQaGen(db, runs, owner.id, { update, repo })
+        ? await startQaGen(db, runs, skills, owner.id, { update, repo })
         : null;
     if (update.diffHashQa !== tree) resetQa(db, id);
     const passed = run === null && update.diffHashQa === tree && qaPassed(items);

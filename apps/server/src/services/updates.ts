@@ -1,4 +1,4 @@
-import type { LinkedRepo, Spec, Update } from '@factory/shared';
+import type { CreateUpdateRequest, LinkedRepo, Risk, Spec, Update } from '@factory/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -132,7 +132,7 @@ export function setLinkedRepos(db: Db, update: UpdateRow, repoIds: readonly numb
 
 /** Refuses duplicates, the main repo and repos of another project. */
 export function checkLinkedRepoIds(
-  db: Db,
+  db: Pick<Db, 'select'>,
   projectId: number,
   mainRepoId: number,
   repoIds: readonly number[],
@@ -168,6 +168,52 @@ export function findUpdate(
     .get();
   if (!row) throw new HttpError('not_found', `Update ${id} not found`);
   return row;
+}
+
+/** Creates an idea with the project's next key and its linked repos. Call it inside a transaction. */
+export function createUpdate(
+  tx: Pick<Db, 'select' | 'insert' | 'update'>,
+  userId: number,
+  projectId: number,
+  body: CreateUpdateRequest & { risk?: Risk | null },
+): { update: UpdateRow; repo: RepoRow } {
+  const project = tx
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+    .get();
+  if (!project) throw new HttpError('not_found', `Project ${projectId} not found`);
+  const repo = tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, body.repoId), eq(repos.projectId, projectId)))
+    .get();
+  if (!repo) throw new HttpError('bad_request', `Repo ${body.repoId} is not in this project`);
+  const linkedRepoIds = body.linkedRepoIds ?? [];
+  checkLinkedRepoIds(tx, projectId, repo.id, linkedRepoIds);
+
+  const number = project.nextNumber;
+  tx.update(projects)
+    .set({ nextNumber: number + 1 })
+    .where(eq(projects.id, projectId))
+    .run();
+  const update = tx
+    .insert(updates)
+    .values({
+      projectId,
+      repoId: repo.id,
+      number,
+      key: `${project.keyPrefix}-${number}`,
+      title: body.title,
+      notes: body.notes?.trim() ?? '',
+      risk: body.risk ?? null,
+    })
+    .returning()
+    .get();
+  for (const repoId of linkedRepoIds) {
+    tx.insert(updateRepos).values({ updateId: update.id, repoId }).run();
+  }
+  return { update, repo };
 }
 
 export function setUpdate(

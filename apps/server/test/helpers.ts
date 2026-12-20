@@ -74,7 +74,12 @@ export async function makeApp(
   claudeExec?: ExecFn,
   driver: AgentDriver = new FakeDriver({ lines: loadFixture('text-only') }),
   dbPath = ':memory:',
-  extra: { permissionTimeoutMs?: number; setupTimeoutMs?: number } = {},
+  extra: {
+    permissionTimeoutMs?: number;
+    setupTimeoutMs?: number;
+    claudeDir?: string;
+    skillCatalogUrl?: string;
+  } = {},
 ): Promise<TestApp> {
   const { db, close } = openDb({ path: dbPath, ownerName: 'tester' });
   const app = await buildApp({
@@ -82,6 +87,8 @@ export async function makeApp(
     token: TOKEN,
     port: PORT,
     defaultWorktreesDir: join(tempDir(), 'worktrees'),
+    skillsDir: join(tempDir(), 'skills'),
+    claudeDir: join(tempDir(), 'claude'),
     driver,
     ...extra,
     ...(claudeExec ? { claudeExec } : {}),

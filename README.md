@@ -10,11 +10,12 @@ Instead of driving Claude Code from the terminal, you manage everything from one
 - live agent runs;
 - diffs and git operations;
 - a manual QA checklist before each merge;
-- an orchestrator chat that helps plan and coordinate the work.
+- a chat with the agent that can suggest the next updates;
+- the skills each project uses.
 
 The engine underneath is Claude Code itself, so agents keep the same harness quality (tools, context management, `CLAUDE.md`, skills, subagents, hooks). The app adds process on top: specs, quality gates, review, QA and measurement.
 
-> Status: **v0.1 in progress**. M1 (monorepo skeleton) done. Design: [`docs/design-v0.1.md`](docs/design-v0.1.md).
+> Status: **v0.1 in progress**. The whole flow of an update works and the app is used to build itself. History: [`docs/status.md`](docs/status.md). Design: [`docs/design-v0.1.md`](docs/design-v0.1.md).
 
 ## Why
 
@@ -24,8 +25,8 @@ Agents write code fast. The bottleneck moves to everything around the code: clea
 
 | Version | Scope |
 |---|---|
-| v0.1 | Projects and repos, updates board, spec editor, one agent run per update with live view, diff viewer, branch, commit, push, merge, manual QA checklist |
-| v0.2 | Rules (soft rules compiled to `CLAUDE.md`, hard rules compiled to hooks and permissions), agent catalog, pipelines, skills library, orchestrator chat |
+| v0.1 | Projects and repos, project chat that suggests updates, project skills, spec editor, one agent run per update with live view, diff viewer, branch, commit, push, merge, manual QA checklist |
+| v0.2 | Rules (soft rules compiled to `CLAUDE.md`, hard rules compiled to hooks and permissions), agent catalog, pipelines, orchestrator chat with tools |
 | v0.3 | Parallel lanes in git worktrees, metrics dashboard, rules learned from review feedback, agent evals (same spec, different configs, compared) |
 
 Later: idea inbox, conflict prediction, per-task budgets, notifications, MCP integrations (Sentry, Linear), audit log UI, Agent SDK driver with API keys, multi-user.

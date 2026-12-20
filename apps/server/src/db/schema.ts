@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type {
+  ChatStep,
+  ChatTurn,
   QaSource,
   QaStatus,
   Risk,
@@ -201,6 +203,52 @@ export const permissionGrants = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   },
   (table) => [uniqueIndex('permission_grants_update_rule').on(table.updateId, table.rule)],
+);
+
+/** A free, read-only conversation with the agent about a repo. Every message resumes its session. */
+export const chats = sqliteTable(
+  'chats',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    projectId: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repoId: integer('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    sessionId: text('session_id'),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (table) => [index('chats_project').on(table.projectId, table.updatedAt)],
+);
+
+/** A message of the user and the agent's answer. */
+export const chatTurns = sqliteTable(
+  'chat_turns',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    chatId: integer('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    prompt: text('prompt').notNull(),
+    answer: text('answer'),
+    steps: text('steps', { mode: 'json' }).$type<ChatStep[]>().notNull().default([]),
+    /** Suggested updates. `updateId`: the one the user created from it. */
+    proposals: text('proposals', { mode: 'json' })
+      .$type<{ title: string; notes: string; risk: Risk | null; updateId: number | null }[]>()
+      .notNull()
+      .default([]),
+    status: text('status').$type<ChatTurn['status']>().notNull().default('running'),
+    endMessage: text('end_message'),
+    model: text('model'),
+    costUsdEstimate: real('cost_usd_estimate'),
+    newTokens: integer('new_tokens'),
+    startedAt: integer('started_at', { mode: 'timestamp_ms' }).notNull(),
+    endedAt: integer('ended_at', { mode: 'timestamp_ms' }),
+  },
+  (table) => [index('chat_turns_chat').on(table.chatId)],
 );
 
 /**

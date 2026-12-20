@@ -5,21 +5,23 @@ import {
   SaveSpecRequest,
   type Spec,
   type Update,
+  type UpdateListItem,
 } from '@factory/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, getTableColumns } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { Db } from '../db';
-import { projects, repos, updateRepos, updates } from '../db/schema';
+import { auditLog, projects, repos, runs as runRows, updates } from '../db/schema';
 import { resolveInsideRoots } from '../fs/paths';
 import { gitErrorLine, removeWorktree } from '../git/git';
 import { HttpError, parseInput } from '../http/errors';
+import { runsCost } from '../services/metrics';
 import { audit, getOwner, getSettings } from '../services/owner';
 import { riskFromSpec, sha256 } from '../services/specs';
 import {
-  checkLinkedRepoIds,
+  createUpdate,
   findUpdate as findOwned,
   readSpec,
   setLinkedRepos,
@@ -58,7 +60,7 @@ export async function updateRoutes(
     }
   };
 
-  app.get('/api/projects/:id/updates', async (request): Promise<Update[]> => {
+  app.get('/api/projects/:id/updates', async (request): Promise<UpdateListItem[]> => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
     const project = db
@@ -74,7 +76,30 @@ export async function updateRoutes(
       .where(eq(updates.projectId, id))
       .orderBy(updates.number)
       .all();
-    return rows.map(({ update, repo }) => toUpdate(db, update, repo));
+    const ofProject = db
+      .select(getTableColumns(runRows))
+      .from(runRows)
+      .innerJoin(updates, eq(runRows.updateId, updates.id))
+      .where(eq(updates.projectId, id))
+      .all();
+    const merges = new Map(
+      db
+        .select({ target: auditLog.target, at: auditLog.createdAt })
+        .from(auditLog)
+        .where(and(eq(auditLog.userId, owner.id), eq(auditLog.action, 'git.merge')))
+        .orderBy(auditLog.id)
+        .all()
+        .map(({ target, at }) => [target, at.toISOString()]),
+    );
+    return rows.map(({ update, repo }) => {
+      const own = ofProject.filter((run) => run.updateId === update.id);
+      return {
+        ...toUpdate(db, update, repo),
+        costUsdEstimate: runsCost(own),
+        mergedAt: update.state === 'merged' ? (merges.get(`update:${update.id}`) ?? null) : null,
+        activeRun: own.find((run) => run.endedAt === null)?.kind ?? null,
+      };
+    });
   });
 
   app.post('/api/projects/:id/updates', async (request, reply) => {
@@ -82,44 +107,7 @@ export async function updateRoutes(
     const { id } = parseInput(IdParams, request.params);
     const body = parseInput(CreateUpdateRequest, request.body);
 
-    const { update, repo } = db.transaction((tx) => {
-      const project = tx
-        .select()
-        .from(projects)
-        .where(and(eq(projects.id, id), eq(projects.userId, owner.id)))
-        .get();
-      if (!project) throw new HttpError('not_found', `Project ${id} not found`);
-      const repo = tx
-        .select()
-        .from(repos)
-        .where(and(eq(repos.id, body.repoId), eq(repos.projectId, id)))
-        .get();
-      if (!repo) throw new HttpError('bad_request', `Repo ${body.repoId} is not in this project`);
-      const linkedRepoIds = body.linkedRepoIds ?? [];
-      checkLinkedRepoIds(db, id, repo.id, linkedRepoIds);
-
-      const number = project.nextNumber;
-      tx.update(projects)
-        .set({ nextNumber: number + 1 })
-        .where(eq(projects.id, id))
-        .run();
-      const update = tx
-        .insert(updates)
-        .values({
-          projectId: id,
-          repoId: repo.id,
-          number,
-          key: `${project.keyPrefix}-${number}`,
-          title: body.title,
-          notes: body.notes?.trim() ?? '',
-        })
-        .returning()
-        .get();
-      for (const repoId of linkedRepoIds) {
-        tx.insert(updateRepos).values({ updateId: update.id, repoId }).run();
-      }
-      return { update, repo };
-    });
+    const { update, repo } = db.transaction((tx) => createUpdate(tx, owner.id, id, body));
 
     audit(db, owner.id, 'update.create', `update:${update.id}`, {
       key: update.key,

@@ -5,7 +5,7 @@ export interface Subscriber {
   send(data: string): void;
 }
 
-/** Routes live messages to the WebSocket clients subscribed to a topic (`update:<id>`). */
+/** Routes live messages to the WebSocket clients subscribed to a topic (`update:<id>`, `project:<id>`, `chat:<id>`). */
 export class TopicHub {
   private readonly topics = new Map<WsTopic, Set<Subscriber>>();
 
@@ -45,3 +45,5 @@ export class TopicHub {
 }
 
 export const updateTopic = (updateId: number): WsTopic => `update:${updateId}`;
+export const chatTopic = (chatId: number): WsTopic => `chat:${chatId}`;
+export const projectTopic = (projectId: number): WsTopic => `project:${projectId}`;

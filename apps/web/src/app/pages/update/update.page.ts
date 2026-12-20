@@ -578,21 +578,6 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
     </div>
   `,
   styles: `
-    .tabs {
-      display: flex;
-      /* Six tabs do not fit on a narrow screen. */
-      flex-wrap: wrap;
-      gap: var(--space-1);
-      border-bottom: 1px solid var(--border);
-      padding-bottom: var(--space-1);
-    }
-    .tab {
-      color: var(--text-muted);
-    }
-    .tab--active {
-      background: var(--bg-active);
-      color: var(--text);
-    }
     /* A grid item: without this, the run table widens the page instead of scrolling. */
     .metrics-tab {
       min-width: 0;

@@ -1,3 +1,4 @@
+import { toolSummary } from '@factory/shared';
 import type { RunEvent, RunEventRecord } from '@factory/shared';
 import {
   EMPTY_LOG,
@@ -15,7 +16,6 @@ import {
   pendingPermissions,
   permissionOutcome,
   runItems,
-  toolSummary,
 } from './run-view';
 
 const at = '2026-12-17T00:00:00.000Z';

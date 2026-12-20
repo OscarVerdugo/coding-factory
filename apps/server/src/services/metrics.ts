@@ -89,6 +89,10 @@ function sumRuns(rows: readonly RunRow[], usage: ReadonlyMap<number, Usage>): Ru
   };
 }
 
+/** The total cost of some runs, with the rules of the Metrics tab: null when not reported. */
+export const runsCost = (rows: readonly RunRow[]): number | null =>
+  rows.length === 0 ? null : sumRuns(rows, new Map()).costUsdEstimate;
+
 function totalTime(update: UpdateRow, audit: readonly AuditRow[]): UpdateMetrics['totalTime'] {
   if (update.state !== 'merged') return { ms: null, missing: 'not_merged' };
   const start = audit.find((entry) => entry.action === 'update.spec.start');
@@ -128,6 +132,26 @@ function qaMetrics(db: Db, update: UpdateRow, audit: readonly AuditRow[]): Updat
   };
 }
 
+/** Skills loaded in the runs, without the name of the app's plugin. */
+function skillsUsed(db: Db, runIds: readonly number[]): UpdateMetrics['skills'] {
+  if (runIds.length === 0) return [];
+  const uses = new Map<string, number>();
+  for (const { payload: event } of db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .where(and(inArray(runEvents.runId, [...runIds]), eq(runEvents.type, 'tool.call')))
+    .all()) {
+    if (event?.type !== 'tool.call' || event.name !== 'Skill') continue;
+    const skill = (event.input as { skill?: unknown } | null)?.skill;
+    if (typeof skill !== 'string') continue;
+    const name = skill.replace(/^factory:/, '');
+    uses.set(name, (uses.get(name) ?? 0) + 1);
+  }
+  return [...uses]
+    .map(([name, count]) => ({ name, uses: count }))
+    .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
+}
+
 /** The figures of one update, from `runs`, `run_events`, `qa_items` and `audit_log` only. */
 export function updateMetrics(db: Db, userId: number, update: UpdateRow): UpdateMetrics {
   const rows = db.select().from(runs).where(eq(runs.updateId, update.id)).all();
@@ -151,5 +175,9 @@ export function updateMetrics(db: Db, userId: number, update: UpdateRow): Update
       active: rows.some((run) => run.endedAt === null),
     },
     qa: qaMetrics(db, update, audit),
+    skills: skillsUsed(
+      db,
+      rows.map((run) => run.id),
+    ),
   };
 }

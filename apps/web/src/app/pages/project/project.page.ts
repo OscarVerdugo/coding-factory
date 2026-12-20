@@ -14,42 +14,54 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import type { ProjectDetail, Repo, RepoStatus, Update } from '@factory/shared';
+import type { ProjectDetail, Repo, RepoStatus, Update, UpdateListItem } from '@factory/shared';
 import {
   LucideCircleAlert,
   LucideFolderGit2,
   LucideFolderPlus,
   LucidePencil,
-  LucidePlus,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
+import { LiveService } from '../../core/live.service';
 import { ProjectsStore } from '../../core/projects.store';
 import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { DIALOG_DEFAULTS } from '../../ui/dialog';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
+import { ChatComposer } from './chat-composer';
+import { ChatPanel } from './chat-panel';
 import { FolderPicker } from './folder-picker';
 import { NewUpdateDialog, type NewUpdateData } from './new-update-dialog';
-import { UpdatesBoard } from './updates-board';
 import { RepoCard } from './repo-card';
+import { SkillsPanel } from './skills-panel';
+import { UpdatesOverview } from './updates-overview';
 
 /** How often git status is refreshed while the page is open and visible. */
 export const STATUS_POLL_MS = 5000;
+
+type Tab = 'updates' | 'chat' | 'skills';
+const TABS: readonly { id: Tab; label: string }[] = [
+  { id: 'updates', label: 'Updates' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'skills', label: 'Skills' },
+];
 
 @Component({
   selector: 'app-project-page',
   imports: [
     RouterLink,
+    ChatComposer,
+    ChatPanel,
     RepoCard,
-    UpdatesBoard,
+    SkillsPanel,
+    UpdatesOverview,
     UiButton,
     UiEmptyState,
     LucideCircleAlert,
     LucideFolderGit2,
     LucideFolderPlus,
     LucidePencil,
-    LucidePlus,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -101,104 +113,135 @@ export const STATUS_POLL_MS = 5000;
 
     <div class="page-body">
       @if (project(); as p) {
-        <section class="panel" aria-labelledby="repos-title">
-          <div class="panel__header">
-            <h2 class="panel__title" id="repos-title">Repos</h2>
-            <span class="panel__count">{{ p.repos.length }}</span>
-            @if (p.repos.length > 0) {
-              <span class="panel__actions subtle poll-note">Git status refreshes every 5 s</span>
-            }
-          </div>
-          @if (p.repos.length === 0) {
-            <ui-empty-state
-              title="No repos yet"
-              description="Add the git repos that belong to this project. Only folders inside your allowed roots can be added."
+        <div class="tabs" role="tablist" aria-label="Project sections">
+          @for (t of tabs; track t.id) {
+            <button
+              ui-button
+              variant="ghost"
+              size="sm"
+              type="button"
+              role="tab"
+              class="tab"
+              [id]="'tab-' + t.id"
+              aria-controls="project-tabpanel"
+              [class.tab--active]="current() === t.id"
+              [attr.aria-selected]="current() === t.id"
+              [attr.tabindex]="current() === t.id ? 0 : -1"
+              (click)="openTab(t.id)"
+              (keydown)="onTabKey($event)"
             >
-              <svg icon lucideFolderGit2 aria-hidden="true"></svg>
-              <button ui-button type="button" (click)="openPicker()">
-                <svg lucideFolderPlus aria-hidden="true"></svg>Add repo
-              </button>
-            </ui-empty-state>
-          } @else {
-            <div class="repo-grid">
-              @for (repo of p.repos; track repo.id) {
-                <app-repo-card
-                  [repo]="repo"
-                  [status]="statuses()[repo.id] ?? null"
-                  [statusError]="statusErrors()[repo.id] ?? null"
-                  (updated)="replaceRepo($event)"
-                  (remove)="removeRepo(repo.id, repo.name, repo.path)"
-                />
-              }
-            </div>
-          }
-        </section>
-
-        <section class="panel" aria-labelledby="updates-title">
-          <div class="panel__header">
-            <h2 class="panel__title" id="updates-title">Updates</h2>
-            @if (updates()) {
-              <span class="panel__count">{{ openCount() }}</span>
-            }
-            <div class="panel__actions">
-              <button
-                ui-button
-                size="sm"
-                type="button"
-                [disabled]="p.repos.length === 0"
-                [title]="p.repos.length === 0 ? 'Add a repo first' : ''"
-                (click)="newUpdate()"
-              >
-                <svg lucidePlus aria-hidden="true"></svg>New update
-              </button>
-            </div>
-          </div>
-          @if (updatesError(); as message) {
-            <p class="callout callout--danger updates-error" role="alert">
-              <svg lucideCircleAlert aria-hidden="true"></svg>Could not load the updates:
-              {{ message }}
-            </p>
-          } @else if (updates(); as list) {
-            @if (list.length === 0) {
-              <ui-empty-state
-                compact
-                title="No updates yet"
-                [description]="
-                  p.repos.length === 0
-                    ? 'Add a repo, then capture your first idea. Each update gets a key like ' +
-                      p.keyPrefix +
-                      '-1, a spec, a branch and its own worktree.'
-                    : 'Capture an idea with New update. Each one gets a key like ' +
-                      p.keyPrefix +
-                      '-1, a spec, a branch and its own worktree.'
-                "
-              />
-            } @else {
-              <app-updates-board [updates]="list" />
-            }
-          } @else {
-            <div class="updates-loading" aria-busy="true">
-              <span class="skeleton"></span><span class="skeleton"></span>
-            </div>
-          }
-        </section>
-
-        <section class="panel danger-zone" aria-labelledby="danger-title">
-          <div class="panel__header">
-            <h2 class="panel__title" id="danger-title">Danger zone</h2>
-          </div>
-          <div class="danger-zone__row">
-            <div>
-              <p class="danger-zone__label">Delete this project</p>
-              <p class="subtle danger-zone__text">
-                Unregisters the project and its repos. Files on disk are not touched.
-              </p>
-            </div>
-            <button ui-button variant="danger" type="button" (click)="deleteProject()">
-              Delete project
+              {{ t.label }}
             </button>
-          </div>
-        </section>
+          }
+        </div>
+        <div
+          class="tabpanel"
+          role="tabpanel"
+          id="project-tabpanel"
+          [attr.aria-labelledby]="'tab-' + current()"
+        >
+          @switch (current()) {
+            @case ('chat') {
+              <app-chat-panel
+                [projectId]="p.id"
+                [repos]="p.repos"
+                [selected]="chat()"
+                (opened)="openTab('chat', $event)"
+                (created)="reloadUpdates()"
+              />
+            }
+            @case ('skills') {
+              <app-skills-panel [projectId]="p.id" />
+            }
+            @default {
+              @if (updatesError(); as message) {
+                <p class="callout callout--danger" role="alert">
+                  <svg lucideCircleAlert aria-hidden="true"></svg>Could not load the updates:
+                  {{ message }}
+                </p>
+              } @else if (updates(); as list) {
+                <app-updates-overview
+                  [updates]="list"
+                  [canCreate]="p.repos.length > 0"
+                  (create)="newUpdate()"
+                />
+                @if (p.repos.length > 0) {
+                  <section class="panel" aria-labelledby="ask-title">
+                    <div class="panel__header">
+                      <h2 class="panel__title" id="ask-title">Ask the agent</h2>
+                    </div>
+                    <div class="panel__body">
+                      <app-chat-composer
+                        inputId="ask-message"
+                        placeholder="An idea, a question, or: what should we do next?"
+                        [hint]="askHint(p.repos)"
+                        [sending]="asking()"
+                        [(text)]="question"
+                        (send)="ask($event)"
+                      />
+                    </div>
+                  </section>
+                }
+              } @else {
+                <div class="panel updates-loading" aria-busy="true">
+                  <span class="skeleton"></span><span class="skeleton"></span>
+                </div>
+              }
+
+              <section class="panel" aria-labelledby="repos-title">
+                <div class="panel__header">
+                  <h2 class="panel__title" id="repos-title">Repos</h2>
+                  <span class="panel__count">{{ p.repos.length }}</span>
+                  @if (p.repos.length > 0) {
+                    <span class="panel__actions subtle poll-note"
+                      >Git status refreshes every 5 s</span
+                    >
+                  }
+                </div>
+                @if (p.repos.length === 0) {
+                  <ui-empty-state
+                    title="No repos yet"
+                    description="Add the git repos that belong to this project. Only folders inside your allowed roots can be added."
+                  >
+                    <svg icon lucideFolderGit2 aria-hidden="true"></svg>
+                    <button ui-button type="button" (click)="openPicker()">
+                      <svg lucideFolderPlus aria-hidden="true"></svg>Add repo
+                    </button>
+                  </ui-empty-state>
+                } @else {
+                  <div>
+                    @for (repo of p.repos; track repo.id) {
+                      <app-repo-card
+                        [repo]="repo"
+                        [status]="statuses()[repo.id] ?? null"
+                        [statusError]="statusErrors()[repo.id] ?? null"
+                        (updated)="replaceRepo($event)"
+                        (remove)="removeRepo(repo.id, repo.name, repo.path)"
+                      />
+                    }
+                  </div>
+                }
+              </section>
+
+              <section class="panel danger-zone" aria-labelledby="danger-title">
+                <div class="panel__header">
+                  <h2 class="panel__title" id="danger-title">Danger zone</h2>
+                </div>
+                <div class="danger-zone__row">
+                  <div>
+                    <p class="danger-zone__label">Delete this project</p>
+                    <p class="subtle danger-zone__text">
+                      Unregisters the project and its repos. Files on disk are not touched.
+                    </p>
+                  </div>
+                  <button ui-button variant="danger" type="button" (click)="deleteProject()">
+                    Delete project
+                  </button>
+                </div>
+              </section>
+            }
+          }
+        </div>
       } @else if (loadError(); as message) {
         <p class="callout callout--danger" role="alert">
           <svg lucideCircleAlert aria-hidden="true"></svg>Could not load the project:
@@ -207,7 +250,7 @@ export const STATUS_POLL_MS = 5000;
       } @else {
         <div class="panel" aria-busy="true">
           <div class="panel__header"><span class="skeleton" style="width: 4rem"></span></div>
-          <div class="repo-grid repo-grid--loading">
+          <div class="updates-loading">
             <span class="skeleton"></span><span class="skeleton"></span>
           </div>
           <p class="cdk-visually-hidden" role="status">Loading project…</p>
@@ -216,6 +259,11 @@ export const STATUS_POLL_MS = 5000;
     </div>
   `,
   styles: `
+    .tabpanel {
+      display: grid;
+      gap: var(--space-4);
+      min-width: 0;
+    }
     .rename__input {
       width: 18rem;
       height: var(--control-h-sm);
@@ -223,23 +271,6 @@ export const STATUS_POLL_MS = 5000;
     }
     .poll-note {
       font-size: var(--text-xs);
-    }
-    .repo-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
-      margin: 0 -1px -1px 0;
-    }
-    .repo-grid > * {
-      border-right: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-    }
-    .repo-grid--loading {
-      gap: var(--space-6);
-      padding: var(--space-6);
-      margin: 0;
-    }
-    .updates-error {
-      margin: var(--space-4);
     }
     .updates-loading {
       display: grid;
@@ -273,9 +304,20 @@ export class ProjectPage {
   private readonly confirmer = inject(ConfirmService);
   private readonly toast = inject(ToastService);
   private readonly store = inject(ProjectsStore);
+  private readonly live = inject(LiveService);
 
   /** Route parameter, bound by the router (`withComponentInputBinding`). */
   readonly id = input.required({ transform: numberAttribute });
+  /** Query parameters: the open tab and, in Chat, the conversation. */
+  readonly tab = input<string | undefined>();
+  readonly chat = input<string | undefined>();
+
+  protected readonly tabs = TABS;
+  protected readonly current = computed<Tab>(
+    () => TABS.find((t) => t.id === this.tab())?.id ?? 'updates',
+  );
+  protected readonly question = signal('');
+  protected readonly asking = signal(false);
 
   private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('renameInput');
   protected readonly project = signal<ProjectDetail | null>(null);
@@ -283,17 +325,18 @@ export class ProjectPage {
   protected readonly statuses = signal<Record<number, RepoStatus>>({});
   protected readonly statusErrors = signal<Record<number, string>>({});
   protected readonly renaming = signal(false);
-  protected readonly updates = signal<Update[] | null>(null);
+  protected readonly updates = signal<UpdateListItem[] | null>(null);
   protected readonly updatesError = signal<string | null>(null);
-  protected readonly openCount = computed(
-    () => (this.updates() ?? []).filter((u) => u.state !== 'discarded').length,
-  );
+  private stopLive: (() => void) | null = null;
 
   constructor() {
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void this.refreshStatuses();
     }, STATUS_POLL_MS);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      this.stopLive?.();
+    });
 
     // The router reuses this page when only `:id` changes (sidebar links): reload on every id.
     effect(() => {
@@ -306,6 +349,11 @@ export class ProjectPage {
         this.updates.set(null);
         this.updatesError.set(null);
         this.renaming.set(false);
+        this.stopLive?.();
+        this.stopLive = this.live.subscribe(`project:${this.id()}`, {
+          onMessage: () => void this.loadUpdates(),
+          onReconnect: () => void this.loadUpdates(),
+        });
         void this.load();
       });
     });
@@ -325,6 +373,54 @@ export class ProjectPage {
       if (picked?.kind === 'repo') void this.addRepo(picked.path);
       if (picked?.kind === 'folder') void this.scanRepos(picked.path);
     });
+  }
+
+  protected openTab(tab: Tab, chat?: string): void {
+    void this.router.navigate(['/projects', this.id()], {
+      queryParams: {
+        ...(tab === 'updates' ? {} : { tab }),
+        ...(chat === undefined ? {} : { chat }),
+      },
+    });
+  }
+
+  /** Arrow keys move between tabs (WAI-ARIA tabs pattern). */
+  protected onTabKey(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    const at = TABS.findIndex((t) => t.id === this.current());
+    const next = TABS[(at + step + TABS.length) % TABS.length]!;
+    this.openTab(next.id);
+    document.getElementById(`tab-${next.id}`)?.focus();
+  }
+
+  /** Starts a chat from the Updates tab and opens it. */
+  protected async ask(text: string): Promise<void> {
+    const projectId = this.id();
+    const repo = this.project()?.repos[0];
+    if (!repo) return;
+    this.asking.set(true);
+    try {
+      const chat = await this.api.startChat(projectId, { repoId: repo.id, text });
+      this.question.set('');
+      if (this.id() !== projectId) return;
+      this.openTab('chat', String(chat.id));
+    } catch (error) {
+      this.toast.error('Could not start the chat', errorMessage(error));
+    } finally {
+      this.asking.set(false);
+    }
+  }
+
+  protected askHint(repos: readonly { name: string }[]): string {
+    const about =
+      repos.length > 1 ? ` about ${repos[0]!.name}; the Chat tab has the other repos` : '';
+    return `Starts a chat${about}. The agent reads the repo and changes nothing.`;
+  }
+
+  protected reloadUpdates(): void {
+    void this.loadUpdates();
   }
 
   protected newUpdate(): void {
@@ -453,8 +549,11 @@ export class ProjectPage {
   }
 
   private async loadUpdates(): Promise<void> {
+    const id = this.id();
     try {
-      this.updates.set(await this.api.listUpdates(this.id()));
+      const updates = await this.api.listUpdates(id);
+      if (id !== this.id()) return;
+      this.updates.set(updates);
       this.updatesError.set(null);
     } catch (error) {
       this.updatesError.set(errorMessage(error));
