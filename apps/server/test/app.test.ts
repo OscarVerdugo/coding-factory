@@ -107,6 +107,22 @@ describe('server app', () => {
     });
   });
 
+  it('saves and clears the default model', async () => {
+    for (const defaultModel of ['sonnet', null]) {
+      const headers = { host: HOST, cookie: COOKIE };
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/settings',
+        headers,
+        payload: { defaultModel },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ defaultModel });
+      const me = await app.inject({ method: 'GET', url: '/api/me', headers });
+      expect(me.json()).toMatchObject({ settings: { defaultModel } });
+    }
+  });
+
   it('blocks foreign Host headers (DNS rebinding)', async () => {
     const res = await app.inject({
       method: 'GET',

@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal, type OnInit } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  signal,
+  type OnInit,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { ClaudeCliStatus } from '@factory/shared';
 import {
@@ -27,6 +34,14 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
 const PERMISSION_MODES = [
   { auto: false, label: 'Ask me' },
   { auto: true, label: 'Automatic' },
+];
+
+/** `null` follows `DEFAULT_MODEL` in `apps/server/src/runs/profile.ts`: keep its label in step. */
+const MODELS: { value: string | null; label: string }[] = [
+  { value: null, label: 'App default (Opus)' },
+  { value: 'opus', label: 'Opus' },
+  { value: 'sonnet', label: 'Sonnet' },
+  { value: 'haiku', label: 'Haiku' },
 ];
 
 @Component({
@@ -163,6 +178,33 @@ const PERMISSION_MODES = [
             </div>
             <p class="cdk-visually-hidden" role="status">Checking the Claude Code CLI…</p>
           }
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="model-title">
+        <div class="panel__header">
+          <h2 class="panel__title" id="model-title">Model</h2>
+        </div>
+        <div class="panel__body">
+          <ui-field
+            label="Default model"
+            for="default-model"
+            hint="Applies to the next run. Changing it in the middle of an update loses the prompt cache, so that run costs more."
+          >
+            <select
+              id="default-model"
+              class="input"
+              name="defaultModel"
+              aria-describedby="default-model-msg"
+              [disabled]="savingModel()"
+              [ngModel]="selectedModel()"
+              (ngModelChange)="setDefaultModel($event)"
+            >
+              @for (m of models(); track m.value) {
+                <option [ngValue]="m.value">{{ m.label }}</option>
+              }
+            </select>
+          </ui-field>
         </div>
       </section>
 
@@ -315,6 +357,17 @@ export class SettingsPage implements OnInit {
   protected readonly busy = signal(false);
   protected readonly autoPermissions = signal(false);
   protected readonly savingPermissions = signal(false);
+  private readonly savedModel = signal<string | null>(null);
+  /** What the select shows: the new choice while it is being saved, then the saved one. */
+  protected readonly selectedModel = signal<string | null>(null);
+  protected readonly savingModel = signal(false);
+  /** A saved model outside the list (set through the API) is shown as it is. */
+  protected readonly models = computed(() => {
+    const saved = this.savedModel();
+    return MODELS.some((m) => m.value === saved)
+      ? MODELS
+      : [...MODELS, { value: saved, label: saved }];
+  });
   protected readonly claude = signal<ClaudeCliStatus | null>(null);
 
   ngOnInit(): void {
@@ -322,6 +375,8 @@ export class SettingsPage implements OnInit {
     if (state.kind === 'connected') {
       this.roots.set(state.me.settings.allowedRoots);
       this.autoPermissions.set(state.me.settings.autoPermissions);
+      this.savedModel.set(state.me.settings.defaultModel);
+      this.selectedModel.set(state.me.settings.defaultModel);
     }
     void this.api.claudeStatus().then(
       (status) => this.claude.set(status),
@@ -374,6 +429,21 @@ export class SettingsPage implements OnInit {
       this.toast.error('Could not save the setting', errorMessage(error));
     } finally {
       this.savingPermissions.set(false);
+    }
+  }
+
+  protected async setDefaultModel(defaultModel: string | null): Promise<void> {
+    this.selectedModel.set(defaultModel);
+    this.savingModel.set(true);
+    try {
+      const settings = await this.api.updateSettings({ defaultModel });
+      this.savedModel.set(settings.defaultModel);
+      this.connection.updateSettings(settings);
+    } catch (error) {
+      this.toast.error('Could not save the setting', errorMessage(error));
+    } finally {
+      this.selectedModel.set(this.savedModel());
+      this.savingModel.set(false);
     }
   }
 
