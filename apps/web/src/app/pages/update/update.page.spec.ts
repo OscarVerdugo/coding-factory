@@ -279,7 +279,7 @@ describe('UpdatePage', () => {
       expect(el.querySelector('#tab-merge')?.getAttribute('aria-selected')).toBe('true');
     });
     const tabs = [...el.querySelectorAll('[role=tab]')].map((t) => t.textContent?.trim());
-    expect(tabs).toEqual(['Spec', 'Run', 'QA', 'Merge']);
+    expect(tabs).toEqual(['Spec', 'Run', 'QA', 'Merge', 'Metrics']);
     http.expectNone('/api/updates/5/spec');
     http.expectNone('/api/updates/5/diff');
     el.querySelector<HTMLButtonElement>('#tab-spec')!.click();
@@ -338,6 +338,73 @@ describe('UpdatePage', () => {
       expect(el.querySelector('#spec-editor')).toBeNull();
     });
     fixture.destroy();
+  });
+
+  describe('Metrics tab', () => {
+    async function open(update: Update) {
+      const fixture = TestBed.createComponent(UpdatePage);
+      fixture.componentRef.setInput('id', 5);
+      fixture.detectChanges();
+      (await nextRequest(http, '/api/updates/5')).flush(update);
+      (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+      // Let the page choose its first tab.
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      return { fixture, el, tabs: () => [...el.querySelectorAll<HTMLElement>('[role=tab]')] };
+    }
+    const selected = (el: HTMLElement) => el.querySelector('[role=tab][aria-selected=true]')?.id;
+
+    it('does not exist for an idea', async () => {
+      const { fixture, el } = await open(BASE);
+      expect(text(el)).toContain('Write it myself');
+      expect(el.querySelector('#tab-metrics')).toBeNull();
+      fixture.destroy();
+    });
+
+    it.each([
+      'spec_draft',
+      'spec_approved',
+      'running',
+      'agent_done',
+      'in_review',
+      'qa',
+      'ready_to_merge',
+      'merged',
+      'discarded',
+    ] as const)('is the last tab in %s, and is not opened by the page', async (state) => {
+      const { fixture, el, tabs } = await open({ ...DRAFT, state });
+      expect(tabs().at(-1)?.id).toBe('tab-metrics');
+      expect(selected(el)).toBeDefined();
+      expect(selected(el)).not.toBe('tab-metrics');
+      fixture.destroy();
+    });
+
+    it('is reached with the arrow keys, in both directions', async () => {
+      const { fixture, el, tabs } = await open({ ...DRAFT, state: 'ready_to_merge' });
+      document.body.append(el);
+      expect(tabs().map((t) => t.id)).toEqual([
+        'tab-spec',
+        'tab-run',
+        'tab-diff',
+        'tab-qa',
+        'tab-merge',
+        'tab-metrics',
+      ]);
+      const press = (key: string) => {
+        el.querySelector(`#${selected(el)}`)!.dispatchEvent(new KeyboardEvent('keydown', { key }));
+        fixture.detectChanges();
+      };
+      press('ArrowRight');
+      expect(selected(el)).toBe('tab-metrics');
+      expect(document.activeElement?.id).toBe('tab-metrics');
+      expect(el.querySelector('#tabpanel-metrics app-metrics-panel')).not.toBeNull();
+      press('ArrowRight');
+      expect(selected(el)).toBe('tab-spec');
+      press('ArrowLeft');
+      expect(selected(el)).toBe('tab-metrics');
+      fixture.destroy();
+    });
   });
 
   describe('total cost', () => {

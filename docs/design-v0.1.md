@@ -240,6 +240,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
+   - **Metrics:** total time from the start of the spec to the merge, agent time, fix runs, QA checks (now, and failed at least once), and runs, cost, turns and agent time by run kind. Read from `runs`, `qa_items` and `audit_log`; a figure the logs do not have shows why, never 0. In every state but `idea`.
 4. **Settings:** allowed roots, worktrees folder, default model, agent permissions (ask or automatic), detected `claude` version and login status (`claude auth status`, read-only).
 
 ## 10. API (first cut)
@@ -273,6 +274,7 @@ POST            /updates/:id/qa/generate | /qa/complete | /qa/send-failures
 POST            /updates/:id/qa/items
 PUT/DELETE      /updates/:id/qa/items/:itemId
 POST            /updates/:id/qa/items/:itemId/result   { status: pending|passed|failed, note }
+GET             /updates/:id/metrics   (time, runs by kind and QA; a missing figure is null with its reason)
 GET             /settings  PATCH /settings
 ```
 

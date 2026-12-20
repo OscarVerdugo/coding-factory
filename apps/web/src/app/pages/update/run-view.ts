@@ -404,6 +404,23 @@ export function formatDuration(ms: number): string {
   return `${m}m ${Math.round(s % 60)}s`;
 }
 
+/**
+ * Long times in their two largest units, without decimals: `45s`, `3m 12s`, `2h 5m`, `1d 3h`.
+ * Rounds before it splits, so 59.9 s is `1m` and never `60s`.
+ */
+export function formatLongDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) return '<1s';
+  if (seconds < 60) return `${seconds}s`;
+  const join = (big: number, bigUnit: string, small: number, smallUnit: string) =>
+    small === 0 ? `${big}${bigUnit}` : `${big}${bigUnit} ${small}${smallUnit}`;
+  if (seconds < 3600) return join(Math.floor(seconds / 60), 'm', seconds % 60, 's');
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 24 * 60) return join(Math.floor(minutes / 60), 'h', minutes % 60, 'm');
+  const hours = Math.round(minutes / 60);
+  return join(Math.floor(hours / 24), 'd', hours % 24, 'h');
+}
+
 /** Whole seconds, for a counter that ticks: `45s`, `1m 44s`. */
 export function formatElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
