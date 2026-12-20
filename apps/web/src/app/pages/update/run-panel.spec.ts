@@ -124,6 +124,46 @@ describe('RunPanel', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('says what a finished run was for and what comes next', async () => {
+    const spec: Run = { ...RUN, id: 8, kind: 'spec', status: 'done' };
+    fixture.componentRef.setInput('update', UPDATE);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([spec]);
+    (await nextRequest(http, '/api/updates/5/runs/8')).flush({ run: spec, events: [] });
+
+    await until(() => expect(text(el)).toContain('nothing is implemented yet'));
+    expect(text(el)).toContain('Spec draft');
+    expect(button(el, 'Run agent')).toBeDefined();
+    expect(button(el, 'Run again')).toBeUndefined();
+
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'in_review' });
+    fixture.detectChanges();
+    expect(text(el)).toContain('review the changes in the Diff tab');
+  });
+
+  it('selects the shown run and names the kind of each one', async () => {
+    const failed: Run = { ...RUN, status: 'stopped' };
+    const spec: Run = { ...RUN, id: 8, kind: 'spec', status: 'done' };
+    fixture.componentRef.setInput('update', UPDATE);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([failed, spec]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({ run: failed, events: [] });
+
+    const select = () => el.querySelector<HTMLSelectElement>('#run-select')!;
+    await until(() => expect(select()).not.toBeNull());
+    expect(button(el, 'Run again')).toBeDefined();
+    expect([...select().options].map((o) => text(o).trim())).toEqual([
+      '#2 · Implementation · Stopped',
+      '#1 · Spec draft · Done',
+    ]);
+    expect(select().value).toBe('9');
+
+    select().value = '8';
+    select().dispatchEvent(new Event('change'));
+    (await nextRequest(http, '/api/updates/5/runs/8')).flush({ run: spec, events: [] });
+    await until(() => expect(select().value).toBe('8'));
+  });
+
   it('renders live output: streaming text, tool cards, denials and the end', async () => {
     const changed = vi.fn();
     fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });

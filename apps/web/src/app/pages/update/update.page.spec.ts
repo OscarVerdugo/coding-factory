@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 import type { Run, Spec, Update } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
 import { LIVE_SOCKET_FACTORY } from '../../core/live.service';
+import { ToastService } from '../../ui/toast';
 import { UpdatePage } from './update.page';
 
 const BASE: Update = {
@@ -203,6 +204,42 @@ describe('UpdatePage', () => {
       expect(text(el)).toContain('The agent is drafting this spec');
       expect(el.querySelector<HTMLTextAreaElement>('#spec-editor')?.readOnly).toBe(true);
     });
+    fixture.destroy();
+  });
+
+  it('shows the saved risk, saves a change at once and undoes it when saving fails', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush({ ...BASE, risk: 'medium' });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const select = () => el.querySelector<HTMLSelectElement>('#update-risk')!;
+    const choose = (value: string) => {
+      select().value = value;
+      select().dispatchEvent(new Event('change'));
+    };
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(select().value).toBe('medium');
+    });
+
+    choose('high');
+    const patch = await nextRequest(http, '/api/updates/5');
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({ risk: 'high' });
+    patch.flush({ ...BASE, risk: 'high' });
+    const toasts = TestBed.inject(ToastService);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(toasts.toasts().at(-1)?.title).toBe('Risk saved');
+    });
+    expect(select().value).toBe('high');
+
+    choose('low');
+    (await nextRequest(http, '/api/updates/5')).flush(null, { status: 500, statusText: 'Error' });
+    await vi.waitFor(() => expect(select().value).toBe('high'));
     fixture.destroy();
   });
 

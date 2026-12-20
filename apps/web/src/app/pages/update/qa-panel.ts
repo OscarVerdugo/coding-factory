@@ -202,11 +202,10 @@ function toInput(draft: ItemDraft): QaItemInput {
                   <select
                     id="qa-risk-input"
                     class="input"
-                    [value]="f.risk"
                     (change)="patchForm({ risk: $any($event.target).value })"
                   >
                     @for (r of risks; track r) {
-                      <option [value]="r">{{ riskLabel[r] }}</option>
+                      <option [value]="r" [selected]="r === f.risk">{{ riskLabel[r] }}</option>
                     }
                   </select>
                 </ui-field>

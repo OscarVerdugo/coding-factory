@@ -218,6 +218,13 @@ describe('QaPanel', () => {
     expect(button(items()[0]!, 'Pass')!.disabled).toBe(true);
   });
 
+  it('opens the edit form with the risk of the check', async () => {
+    await open(UPDATE, CHECKLIST);
+    button(el, 'Edit Print layout')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLSelectElement>('#qa-risk-input')!.value).toBe('high');
+  });
+
   it('regenerates only after a confirmation', async () => {
     await open(UPDATE, CHECKLIST);
     confirm.mockResolvedValueOnce(false);

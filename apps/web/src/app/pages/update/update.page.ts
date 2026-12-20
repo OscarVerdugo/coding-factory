@@ -127,12 +127,11 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa';
                   id="update-risk"
                   class="input risk"
                   [disabled]="u.state === 'discarded' || u.state === 'merged'"
-                  [value]="u.risk ?? ''"
-                  (change)="setRisk($any($event.target).value)"
+                  (change)="setRisk($any($event.target))"
                 >
-                  <option value="">Not set</option>
+                  <option value="" [selected]="u.risk === null">Not set</option>
                   @for (r of risks; track r) {
-                    <option [value]="r">{{ riskLabel[r] }}</option>
+                    <option [value]="r" [selected]="r === u.risk">{{ riskLabel[r] }}</option>
                   }
                 </select>
               </dd>
@@ -883,13 +882,16 @@ export class UpdatePage {
     document.getElementById(`tab-${next}`)?.focus();
   }
 
-  protected async setRisk(value: string): Promise<void> {
+  /** Saves at once: there is no save button, so the toast says it. */
+  protected async setRisk(select: HTMLSelectElement): Promise<void> {
     const u = this.update();
     if (!u) return;
-    const risk = value === '' ? null : (value as Risk);
+    const risk = select.value === '' ? null : (select.value as Risk);
     try {
       this.update.set(await this.api.patchUpdate(u.id, { risk }));
+      this.toast.success('Risk saved', risk === null ? 'Not set' : RISK_LABEL[risk]);
     } catch (error) {
+      select.value = u.risk ?? '';
       this.toast.error('Could not change the risk', errorMessage(error));
     }
   }

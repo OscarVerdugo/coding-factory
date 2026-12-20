@@ -1,4 +1,4 @@
-import type { EndReason, RunEvent, RunEventRecord, RunStatus } from '@factory/shared';
+import type { EndReason, RunEvent, RunKind, RunEventRecord, RunStatus } from '@factory/shared';
 import type { ChipTone } from '../../shared/update-state';
 
 /**
@@ -235,6 +235,14 @@ export function runItems(log: RunLog): RunItem[] {
   }
   return items;
 }
+
+/** What a run was for. */
+export const RUN_KIND_LABEL: Record<RunKind, string> = {
+  spec: 'Spec draft',
+  implement: 'Implementation',
+  fix: 'Fix',
+  qa_gen: 'QA checklist',
+};
 
 export const RUN_STATUS: Record<RunStatus, { label: string; tone: ChipTone }> = {
   running: { label: 'Running', tone: 'violet' },
