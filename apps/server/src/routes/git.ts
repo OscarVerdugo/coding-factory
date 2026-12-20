@@ -66,8 +66,15 @@ export async function gitRoutes(
     return { owner, id, update, repo, repoPath };
   }
 
-  function worktreeOf(update: { key: string; worktreePath: string | null; branch: string | null }) {
+  function worktreeOf(update: {
+    key: string;
+    state: string;
+    worktreePath: string | null;
+    branch: string | null;
+  }) {
     if (
+      // Merged: the folder may still be there, half deleted.
+      update.state === 'merged' ||
       update.worktreePath === null ||
       update.branch === null ||
       !existsSync(update.worktreePath)
@@ -143,7 +150,10 @@ export async function gitRoutes(
         update.state === 'merged'
           ? []
           : await listCommits(repoPath, `refs/heads/${base}..refs/heads/${branch}`);
-      const worktreeExists = update.worktreePath !== null && existsSync(update.worktreePath);
+      const worktreeExists =
+        update.state !== 'merged' &&
+        update.worktreePath !== null &&
+        existsSync(update.worktreePath);
       return {
         branch,
         baseBranch: base,
@@ -309,24 +319,25 @@ export async function gitRoutes(
       if (error instanceof MergeRefusedError) throw new HttpError('conflict', error.message);
       throw gitFailure('Could not merge', error);
     }
-    // The branch is merged and the worktree is clean: removing it loses nothing. The branch stays.
-    let worktreeNote: string | null = null;
-    try {
-      await removeWorktree(repoPath, worktree);
-    } catch (error) {
-      worktreeNote = gitErrorLine(error);
-    }
-    const row = setUpdate(db, id, {
-      state: 'merged',
-      worktreePath: worktreeNote === null ? null : worktree,
-    });
+    // Recorded before the cleanup: deleting a worktree with dependencies takes a while, and a
+    // page loaded meanwhile must see the merge, not a folder that is no longer a repository.
+    let row = setUpdate(db, id, { state: 'merged' });
     audit(db, owner.id, 'git.merge', `update:${id}`, {
       sha: result.sha,
       base: repo.baseBranch,
       branch,
       checkout: result.checkout,
-      worktreeNote,
     });
+    // The branch is merged and the worktree is clean: removing it loses nothing. The branch stays.
+    try {
+      await removeWorktree(repoPath, worktree);
+      row = setUpdate(db, id, { worktreePath: null });
+    } catch (error) {
+      audit(db, owner.id, 'worktree.remove.failed', `update:${id}`, {
+        worktree,
+        error: gitErrorLine(error),
+      });
+    }
     return toUpdate(row, repo);
   });
 }

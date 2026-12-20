@@ -269,9 +269,7 @@ const STICK_PX = 48;
                         }
                       }
                       <span class="tool__name mono">{{ item.name }}</span>
-                      <span class="tool__args mono truncate" [title]="item.summary">{{
-                        item.summary
-                      }}</span>
+                      <span class="tool__args mono" [title]="item.summary">{{ item.summary }}</span>
                       @if (item.denied !== null) {
                         <span class="chip chip--warn"
                           ><svg lucideBan [size]="12" aria-hidden="true"></svg>Denied</span
@@ -326,9 +324,7 @@ const STICK_PX = 48;
                         aria-hidden="true"
                       ></svg>
                       <span class="tool__name mono">{{ item.tool }}</span>
-                      <span class="tool__args mono truncate" [title]="item.summary">{{
-                        item.summary
-                      }}</span>
+                      <span class="tool__args mono" [title]="item.summary">{{ item.summary }}</span>
                       <span class="chip chip--{{ outcome(answer).tone }}">{{
                         outcome(answer).label
                       }}</span>
@@ -528,12 +524,28 @@ const STICK_PX = 48;
     .tool--denied {
       border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
     }
-    .tool__summary {
+    .tool__summary,
+    .perm--done {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: var(--space-2);
-      min-height: var(--control-h);
-      padding: 0 var(--space-3);
+      min-width: 0;
+      /* One line is as tall as a control; icons are as tall as a line. */
+      padding: calc((var(--control-h) - 1.5em) / 2) var(--space-3);
+      font-size: var(--text-xs);
+      line-height: 1.5;
+    }
+    .tool__summary > svg,
+    .perm--done > svg {
+      flex: none;
+      height: 1.5em;
+    }
+    .tool__summary > .chip,
+    .perm--done > .chip {
+      flex: none;
+      margin-block: calc((1.5em - 1.5rem) / 2);
+    }
+    .tool__summary {
       color: var(--text-muted);
       cursor: pointer;
       list-style: none;
@@ -550,9 +562,14 @@ const STICK_PX = 48;
       color: var(--text);
     }
     .tool__args {
+      /* Wraps. Long scripts stop at four lines; the open card shows all of them. */
+      display: -webkit-box;
       flex: 1;
       min-width: 0;
-      font-size: var(--text-xs);
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 4;
     }
     .tool__state {
       flex: none;
@@ -580,14 +597,6 @@ const STICK_PX = 48;
     .perm {
       border: 1px solid var(--border);
       border-radius: var(--radius);
-    }
-    .perm--done {
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      min-height: var(--control-h);
-      padding: 0 var(--space-3);
-      min-width: 0;
     }
     .perm--pending {
       display: grid;
@@ -725,7 +734,7 @@ export class RunPanel {
       case 'qa':
         return 'go through the checks in the QA tab.';
       case 'ready_to_merge':
-        return 'every check passed. Merge it from the Diff tab.';
+        return 'every check passed. Merge it from the Merge tab.';
       default:
         return null;
     }

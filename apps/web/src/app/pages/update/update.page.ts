@@ -27,6 +27,7 @@ import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { ToastService } from '../../ui/toast';
 import { DiffPanel } from './diff-panel';
+import { MergePanel } from './merge-panel';
 import { QaPanel } from './qa-panel';
 import { RunPanel } from './run-panel';
 import { formatCost, isActive, logFrom, pendingPermissions, runItems } from './run-view';
@@ -38,8 +39,8 @@ const EDITABLE: ReadonlySet<Update['state']> = new Set(['spec_draft', 'spec_appr
 /** States in which the Run tab is what the user came to see. */
 const RUN_FIRST: ReadonlySet<UpdateState> = new Set(['running']);
 
-/** States with a branch to review: the Diff tab exists and, after the run, comes first. */
-const DIFF_STATES: ReadonlySet<UpdateState> = new Set([
+/** States with a branch to review and merge: the Diff and Merge tabs exist. */
+const BRANCH_STATES: ReadonlySet<UpdateState> = new Set([
   'running',
   'agent_done',
   'in_review',
@@ -51,13 +52,17 @@ const DIFF_STATES: ReadonlySet<UpdateState> = new Set([
 /** States with a QA checklist: the QA tab exists. */
 const QA_STATES: ReadonlySet<UpdateState> = new Set(['qa', 'ready_to_merge', 'merged']);
 
-type Tab = 'spec' | 'run' | 'diff' | 'qa';
+/** States whose next action is in the Merge tab: merging, then pushing the base branch. */
+const MERGE_STATES: ReadonlySet<UpdateState> = new Set(['ready_to_merge', 'merged']);
+
+type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge';
 
 @Component({
   selector: 'app-update-page',
   imports: [
     RouterLink,
     DiffPanel,
+    MergePanel,
     QaPanel,
     Markdown,
     RunPanel,
@@ -116,7 +121,9 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa';
                     ><bdi>{{ path }}</bdi></span
                   >
                 } @else {
-                  {{ u.state === 'discarded' ? 'removed' : 'not created yet' }}
+                  {{
+                    u.state === 'discarded' || u.state === 'merged' ? 'removed' : 'not created yet'
+                  }}
                 }
               </dd>
             </div>
@@ -237,12 +244,38 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa';
                 }
               </button>
             }
+            @if (hasMerge()) {
+              <button
+                ui-button
+                variant="ghost"
+                size="sm"
+                type="button"
+                role="tab"
+                id="tab-merge"
+                aria-controls="tabpanel-merge"
+                class="tab"
+                [class.tab--active]="tab() === 'merge'"
+                [attr.aria-selected]="tab() === 'merge'"
+                [attr.tabindex]="tab() === 'merge' ? 0 : -1"
+                (click)="tab.set('merge')"
+                (keydown)="onTabKey($event)"
+              >
+                Merge
+                @if (u.state === 'ready_to_merge') {
+                  <span class="dot dot--accent" aria-label="ready to merge"></span>
+                }
+              </button>
+            }
           </div>
         }
 
         @if (tab() === 'qa' && hasQa()) {
           <div role="tabpanel" id="tabpanel-qa" aria-labelledby="tab-qa">
             <app-qa-panel [update]="u" (stateChanged)="refresh()" (openTab)="tab.set($event)" />
+          </div>
+        } @else if (tab() === 'merge' && hasMerge()) {
+          <div role="tabpanel" id="tabpanel-merge" aria-labelledby="tab-merge">
+            <app-merge-panel [update]="u" (stateChanged)="refresh()" />
           </div>
         } @else if (tab() === 'diff' && hasDiff()) {
           <div role="tabpanel" id="tabpanel-diff" aria-labelledby="tab-diff">
@@ -424,6 +457,11 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa';
                       }
                     </div>
                   }
+                } @else if (u.state === 'merged') {
+                  <p class="panel__body muted">
+                    Merged with the code. Read it in {{ u.baseBranch }}:
+                    <span class="mono">{{ u.specPath }}</span>
+                  </p>
                 } @else {
                   <div class="panel__body" aria-busy="true">
                     <span class="skeleton"></span>
@@ -652,10 +690,12 @@ export class UpdatePage {
   protected readonly saving = signal(false);
   protected readonly tab = signal<Tab>('spec');
   protected readonly view = signal<'edit' | 'preview'>('edit');
-  protected readonly hasDiff = computed(() => {
+  protected readonly hasMerge = computed(() => {
     const u = this.update();
-    return u !== null && u.branch !== null && DIFF_STATES.has(u.state);
+    return u !== null && u.branch !== null && BRANCH_STATES.has(u.state);
   });
+  /** The diff is read from the worktree, which the merge removes. */
+  protected readonly hasDiff = computed(() => this.hasMerge() && this.update()?.state !== 'merged');
   protected readonly hasQa = computed(() => {
     const u = this.update();
     return u !== null && QA_STATES.has(u.state);
@@ -814,14 +854,15 @@ export class UpdatePage {
     try {
       const fresh = await this.api.getUpdate(u.id);
       this.update.set(fresh);
-      // Approving the code opens QA; sending failures opens the run that fixes them.
+      // Approving the code opens QA, passing QA opens the merge, sending failures the run.
       if (fresh.state !== u.state) {
-        if (fresh.state === 'qa' && u.state !== 'ready_to_merge') this.tab.set('qa');
+        if (MERGE_STATES.has(fresh.state)) this.tab.set('merge');
+        else if (fresh.state === 'qa' && u.state !== 'ready_to_merge') this.tab.set('qa');
         else if (fresh.state === 'running') this.tab.set('run');
       }
       const wasDrafting = this.specRunActive();
       await this.loadRunState(fresh.id);
-      if (fresh.specPath && fresh.worktreePath && !this.dirty()) await this.loadSpec();
+      if (this.specOnDisk(fresh) && !this.dirty()) await this.loadSpec();
       if (wasDrafting && !this.specRunActive()) this.tab.set('spec');
     } catch (error) {
       this.toast.error('Could not refresh the update', errorMessage(error));
@@ -886,7 +927,8 @@ export class UpdatePage {
   private firstTab(state: UpdateState): Tab {
     if (RUN_FIRST.has(state) || this.specRunActive()) return 'run';
     if (state === 'qa') return 'qa';
-    return DIFF_STATES.has(state) ? 'diff' : 'spec';
+    if (MERGE_STATES.has(state)) return 'merge';
+    return BRANCH_STATES.has(state) ? 'diff' : 'spec';
   }
 
   /** Arrow keys move between tabs (WAI-ARIA tabs pattern). */
@@ -896,6 +938,7 @@ export class UpdatePage {
     const tabs: Tab[] = ['spec', 'run'];
     if (this.hasDiff()) tabs.push('diff');
     if (this.hasQa()) tabs.push('qa');
+    if (this.hasMerge()) tabs.push('merge');
     const step = event.key === 'ArrowRight' ? 1 : -1;
     const next = tabs[(tabs.indexOf(this.tab()) + step + tabs.length) % tabs.length]!;
     this.tab.set(next);
@@ -946,10 +989,15 @@ export class UpdatePage {
       await this.loadRunState(u.id);
       this.tab.set(this.firstTab(u.state));
       this.loadError.set(null);
-      if (u.specPath && u.worktreePath) await this.loadSpec();
+      if (this.specOnDisk(u)) await this.loadSpec();
     } catch (error) {
       this.loadError.set(errorMessage(error));
     }
+  }
+
+  /** Once merged, the worktree is gone or being deleted. */
+  private specOnDisk(u: Update): boolean {
+    return u.specPath !== null && u.worktreePath !== null && u.state !== 'merged';
   }
 
   private async loadSpec(): Promise<void> {

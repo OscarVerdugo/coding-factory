@@ -5,7 +5,6 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import type { DiffFileContent, GitSummary, Update, UpdateDiff } from '@factory/shared';
 import { nextRequest } from '../../../testing/http';
 import { DiffView } from '../../editor/diff-view';
-import { ConfirmService } from '../../ui/confirm';
 import { DiffPanel } from './diff-panel';
 
 /** CodeMirror needs real layout; the panel's tests only check what it is given. */
@@ -98,20 +97,14 @@ function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
 
 describe('DiffPanel', () => {
   let http: HttpTestingController;
-  let confirm: ReturnType<typeof vi.fn>;
   let fixture: ComponentFixture<DiffPanel>;
   let el: HTMLElement;
   let changed: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
-    confirm = vi.fn().mockResolvedValue(true);
     TestBed.configureTestingModule({
       imports: [DiffPanel],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: ConfirmService, useValue: { confirm } },
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     TestBed.overrideComponent(DiffPanel, {
       remove: { imports: [DiffView] },
@@ -200,36 +193,6 @@ describe('DiffPanel', () => {
     await until(() => expect(changed).toHaveBeenCalled());
   });
 
-  it('pushes the branch and merges after a confirmation that lists the commits', async () => {
-    const clean = { ...DIFF, files: DIFF.files.map((f) => ({ ...f, uncommitted: false })) };
-    await open({ ...UPDATE, state: 'ready_to_merge' }, clean, { ...GIT, uncommitted: 0 });
-    await until(() => expect(button(el, 'Merge into main')).toBeDefined());
-    expect(text(el)).toContain('checked out in C:\\code\\shop');
-
-    button(el, 'Push branch')!.click();
-    const push = await nextRequest(http, '/api/updates/5/push');
-    expect(push.request.body).toEqual({ target: 'branch' });
-    expect(confirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        target: `origin (https://example.com/bakery/shop.git) ← ${UPDATE.branch}`,
-        details: [`ccccccc Add Saturday hours`],
-      }),
-    );
-    push.flush({ ...GIT, branchOnRemote: true, unpushed: [], uncommitted: 0 });
-
-    await until(() => expect(button(el, 'Merge into main')!.disabled).toBe(false));
-    button(el, 'Merge into main')!.click();
-    const merge = await nextRequest(http, '/api/updates/5/merge');
-    expect(confirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        title: 'Merge BAK-2 into main?',
-        message: expect.stringContaining('git merge --no-ff in C:\\code\\shop'),
-      }),
-    );
-    merge.flush({ ...UPDATE, state: 'merged' });
-    await until(() => expect(changed).toHaveBeenCalled());
-  });
-
   it('asks to approve again, instead of merging, when the code changed after approval', async () => {
     const clean = { ...DIFF, files: DIFF.files.map((f) => ({ ...f, uncommitted: false })) };
     const changed = { ...GIT, uncommitted: 0, changedSinceApproval: true };
@@ -238,31 +201,5 @@ describe('DiffPanel', () => {
     expect(el.textContent).toContain('The code changed since you approved it');
     expect(labels.some((l) => l.includes('Approve code'))).toBe(true);
     expect(labels.some((l) => l.includes('Merge into'))).toBe(false);
-  });
-
-  it('does nothing when a confirmation is cancelled', async () => {
-    confirm.mockResolvedValue(false);
-    const clean = { ...DIFF, files: DIFF.files.map((f) => ({ ...f, uncommitted: false })) };
-    await open({ ...UPDATE, state: 'ready_to_merge' }, clean, { ...GIT, uncommitted: 0 });
-    await until(() => expect(button(el, 'Merge into main')).toBeDefined());
-    button(el, 'Merge into main')!.click();
-    await new Promise((r) => setTimeout(r, 20));
-    http.expectNone('/api/updates/5/merge');
-  });
-
-  it('after the merge, offers to push the base branch', async () => {
-    await open({ ...UPDATE, state: 'merged', worktreePath: null }, null, {
-      ...GIT,
-      commits: [],
-      baseUnpushed: DIFF.commits,
-      uncommitted: 0,
-    });
-    await until(() => expect(button(el, 'Push main')).toBeDefined());
-    expect(text(el)).toContain('Merged into main');
-    button(el, 'Push main')!.click();
-    const push = await nextRequest(http, '/api/updates/5/push');
-    expect(push.request.body).toEqual({ target: 'base' });
-    push.flush({ ...GIT, baseUnpushed: [] });
-    await until(() => expect(text(el)).toContain('main is up to date on origin'));
   });
 });

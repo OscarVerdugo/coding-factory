@@ -228,9 +228,9 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
    - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
-   - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code) and the Git panel (Push branch, Merge into base; Push base after the merge).
+   - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
-   - **Git:** branch actions (push, merge, discard), each behind a confirmation.
+   - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
 4. **Settings:** allowed roots, worktrees folder, default model, detected `claude` version and login status (`claude auth status`, read-only).
 
 ## 10. API (first cut)

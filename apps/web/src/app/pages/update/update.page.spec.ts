@@ -261,6 +261,52 @@ describe('UpdatePage', () => {
     fixture.destroy();
   });
 
+  it('opens a merged update in the Merge tab and reads nothing from its worktree', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    // The worktree path is still set while the folder is being deleted.
+    (await nextRequest(http, '/api/updates/5')).flush({ ...DRAFT, state: 'merged' });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(el.querySelector('#tab-merge')?.getAttribute('aria-selected')).toBe('true');
+    });
+    const tabs = [...el.querySelectorAll('[role=tab]')].map((t) => t.textContent?.trim());
+    expect(tabs).toEqual(['Spec', 'Run', 'QA', 'Merge']);
+    http.expectNone('/api/updates/5/spec');
+    http.expectNone('/api/updates/5/diff');
+    el.querySelector<HTMLButtonElement>('#tab-spec')!.click();
+    fixture.detectChanges();
+    expect(text(el)).toContain('Read it in main: specs/VBA-2.md');
+    fixture.destroy();
+  });
+
+  it('moves from QA to the merge step when the last check passes', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush({ ...DRAFT, state: 'qa' });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+    const el = fixture.nativeElement as HTMLElement;
+    const selected = () => el.querySelector('[role=tab][aria-selected=true]')?.id;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(selected()).toBe('tab-qa');
+    });
+
+    const page = fixture.componentInstance as unknown as { refresh(): Promise<void> };
+    void page.refresh();
+    (await nextRequest(http, '/api/updates/5')).flush({ ...DRAFT, state: 'ready_to_merge' });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(selected()).toBe('tab-merge');
+    });
+    fixture.destroy();
+  });
+
   it('previews the spec as markdown', async () => {
     const fixture = TestBed.createComponent(UpdatePage);
     fixture.componentRef.setInput('id', 5);

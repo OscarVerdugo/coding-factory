@@ -164,9 +164,9 @@ function toInput(draft: ItemDraft): QaItemInput {
           } @else if (u.state === 'ready_to_merge') {
             <p class="callout qa__note" role="status">
               <svg lucideCircleCheck class="ok" aria-hidden="true"></svg>
-              <span>QA passed. Merge from the Diff tab.</span>
-              <button ui-button size="sm" type="button" (click)="openTab.emit('diff')">
-                Open Diff tab
+              <span>QA passed. The last step is the merge.</span>
+              <button ui-button size="sm" type="button" (click)="openTab.emit('merge')">
+                Open Merge tab
               </button>
             </p>
           }
@@ -630,7 +630,7 @@ export class QaPanel {
   /** The update's state changed on the server. */
   readonly stateChanged = output<void>();
   /** The panel points the user to another tab. */
-  readonly openTab = output<'run' | 'diff'>();
+  readonly openTab = output<'run' | 'merge'>();
 
   protected readonly checklist = signal<QaChecklist | null>(null);
   protected readonly error = signal<string | null>(null);
