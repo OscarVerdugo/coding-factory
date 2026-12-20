@@ -21,6 +21,21 @@ export type Risk = z.infer<typeof Risk>;
 /** Largest spec the server accepts, in characters. */
 export const SPEC_MAX_LENGTH = 200_000;
 
+/** A repo an update touches besides its main repo (ADR 0011). */
+export const LinkedRepo = z.object({
+  repoId: z.number().int(),
+  name: z.string(),
+  baseBranch: z.string(),
+  /** Set when the spec is started, like the main repo's. */
+  branch: z.string().nullable(),
+  worktreePath: z.string().nullable(),
+});
+export type LinkedRepo = z.infer<typeof LinkedRepo>;
+
+/** Other repos of the same project that one update can touch. */
+export const LINKED_REPOS_MAX = 20;
+const LinkedRepoIds = z.array(z.number().int().positive()).max(LINKED_REPOS_MAX);
+
 export const Update = z.object({
   id: z.number().int(),
   projectId: z.number().int(),
@@ -39,6 +54,8 @@ export const Update = z.object({
   worktreePath: z.string().nullable(),
   /** Path of the spec relative to the worktree: `specs/<KEY>.md`. */
   specPath: z.string().nullable(),
+  /** The other repos the update touches; empty for a single-repo update. */
+  linkedRepos: z.array(LinkedRepo),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -46,8 +63,10 @@ export type Update = z.infer<typeof Update>;
 
 export const CreateUpdateRequest = z.object({
   title: z.string().trim().min(1).max(120),
+  /** The main repo: the spec and the agent's session live in it. */
   repoId: z.number().int().positive(),
   notes: z.string().max(10_000).optional(),
+  linkedRepoIds: LinkedRepoIds.optional(),
 });
 export type CreateUpdateRequest = z.infer<typeof CreateUpdateRequest>;
 
@@ -56,6 +75,8 @@ export const PatchUpdateRequest = z
     title: z.string().trim().min(1).max(120),
     notes: z.string().max(10_000),
     risk: Risk.nullable(),
+    /** Only while the update is an idea. */
+    linkedRepoIds: LinkedRepoIds,
   })
   .partial();
 export type PatchUpdateRequest = z.infer<typeof PatchUpdateRequest>;

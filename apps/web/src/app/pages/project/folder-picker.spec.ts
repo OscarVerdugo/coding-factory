@@ -77,6 +77,48 @@ describe('FolderPicker', () => {
     expect(picked).toHaveBeenCalledWith('C:\\projects\\api');
   });
 
+  it('offers to add the repos directly inside a folder that is not a repo', async () => {
+    const fixture = TestBed.createComponent(FolderPicker);
+    const picked = vi.fn();
+    const pickedFolder = vi.fn();
+    fixture.componentInstance.picked.subscribe(picked);
+    fixture.componentInstance.pickedFolder.subscribe(pickedFolder);
+    fixture.detectChanges();
+
+    (await listRequest(null)).flush(ROOTS);
+    await click(fixture, 'C:\\projects');
+    (await listRequest('C:\\projects')).flush({
+      ...PROJECTS,
+      entries: [
+        { name: 'api', path: 'C:\\projects\\api', isGitRepo: true },
+        { name: 'docs', path: 'C:\\projects\\docs', isGitRepo: false },
+        { name: 'web', path: 'C:\\projects\\web', isGitRepo: true },
+      ],
+    });
+    await click(fixture, 'Add 2 repos in this folder');
+
+    expect(pickedFolder).toHaveBeenCalledWith('C:\\projects');
+    expect(picked).not.toHaveBeenCalled();
+  });
+
+  it('keeps "Add this repo" on a repo folder', async () => {
+    const fixture = TestBed.createComponent(FolderPicker);
+    fixture.detectChanges();
+    (await listRequest(null)).flush(ROOTS);
+    await click(fixture, 'C:\\projects');
+    (await listRequest('C:\\projects')).flush(PROJECTS);
+    await click(fixture, 'api');
+    (await listRequest('C:\\projects\\api')).flush({
+      ...API,
+      entries: [{ name: 'sub', path: 'C:\\projects\\api\\sub', isGitRepo: true }],
+    });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('Add this repo');
+    });
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('in this folder');
+  });
+
   it('points to Settings when there are no allowed roots', async () => {
     const fixture = TestBed.createComponent(FolderPicker);
     fixture.detectChanges();

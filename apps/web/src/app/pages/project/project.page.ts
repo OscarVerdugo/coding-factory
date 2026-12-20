@@ -312,15 +312,18 @@ export class ProjectPage {
   }
 
   protected openPicker(): void {
-    const ref = this.dialog.open<string, unknown, FolderPicker>(FolderPicker, {
+    type Picked = { kind: 'repo' | 'folder'; path: string };
+    const ref = this.dialog.open<Picked, unknown, FolderPicker>(FolderPicker, {
       ...DIALOG_DEFAULTS,
       ariaLabelledBy: 'picker-title',
     });
     const picker = ref.componentInstance;
-    picker?.picked.subscribe((path) => ref.close(path));
+    picker?.picked.subscribe((path) => ref.close({ kind: 'repo', path }));
+    picker?.pickedFolder.subscribe((path) => ref.close({ kind: 'folder', path }));
     picker?.cancelled.subscribe(() => ref.close());
-    ref.closed.subscribe((path) => {
-      if (path) void this.addRepo(path);
+    ref.closed.subscribe((picked) => {
+      if (picked?.kind === 'repo') void this.addRepo(picked.path);
+      if (picked?.kind === 'folder') void this.scanRepos(picked.path);
     });
   }
 
@@ -357,6 +360,27 @@ export class ProjectPage {
       void this.store.refresh();
     } catch (error) {
       this.toast.error('Could not rename the project', errorMessage(error));
+    }
+  }
+
+  /** Adds every git repo directly inside the folder. */
+  private async scanRepos(path: string): Promise<void> {
+    try {
+      const { added, skipped } = await this.api.scanRepos(this.id(), { path });
+      const names = added.map((repo) => repo.name).join(', ');
+      const already = skipped.length > 0 ? `${skipped.length} skipped` : '';
+      if (added.length === 0) {
+        this.toast.info('No repos added', `${already}: already in the project or not readable`);
+      } else {
+        this.toast.success(
+          added.length === 1 ? 'Repo added' : `${added.length} repos added`,
+          already === '' ? names : `${names} · ${already}`,
+        );
+      }
+      await this.load();
+      void this.store.refresh();
+    } catch (error) {
+      this.toast.error('Could not add the repos', errorMessage(error));
     }
   }
 

@@ -342,9 +342,19 @@ export async function mergeIntoBase(
 
   const baseSha = await revParse(repo, ref(baseBranch));
   const branchSha = await revParse(repo, ref(branch));
-  let tree: string;
+  const tree = await mergeTree(repo, baseSha, branchSha);
+  const sha = (
+    await runGit(repo, ['commit-tree', tree, '-p', baseSha, '-p', branchSha, '-m', message])
+  ).trim();
+  // The old value makes git refuse if the base branch moved since it was read.
+  await runGit(repo, ['update-ref', '-m', 'coding-factory: merge', ref(baseBranch), sha, baseSha]);
+  return { sha, checkout: null };
+}
+
+/** The tree of merging two commits, written without a working tree. Conflicts throw. */
+async function mergeTree(repo: string, baseSha: string, branchSha: string): Promise<string> {
   try {
-    tree = (
+    const tree = (
       await runGit(repo, [
         'merge-tree',
         '--write-tree',
@@ -356,6 +366,7 @@ export async function mergeIntoBase(
     )
       .split('\n')[0]!
       .trim();
+    return tree;
   } catch (error) {
     if (error instanceof GitError && error.exitCode === 1) {
       const files = error.stdout
@@ -367,10 +378,21 @@ export async function mergeIntoBase(
     }
     throw error;
   }
-  const sha = (
-    await runGit(repo, ['commit-tree', tree, '-p', baseSha, '-p', branchSha, '-m', message])
-  ).trim();
-  // The old value makes git refuse if the base branch moved since it was read.
-  await runGit(repo, ['update-ref', '-m', 'coding-factory: merge', ref(baseBranch), sha, baseSha]);
-  return { sha, checkout: null };
+}
+
+/**
+ * Checks that `branch` would merge into `baseBranch` now, without changing anything: the
+ * base checkout, if any, has no changes, and the merge has no conflicts. Throws
+ * `MergeRefusedError` or `MergeConflictError` like `mergeIntoBase`.
+ */
+export async function canMerge(repo: string, baseBranch: string, branch: string): Promise<void> {
+  const checkout = await checkoutOf(repo, baseBranch);
+  if (checkout !== null && (await hasTrackedChanges(checkout))) {
+    throw new MergeRefusedError(
+      `${checkout} has uncommitted changes on ${baseBranch}. Commit or stash them, then merge again.`,
+    );
+  }
+  const baseSha = await revParse(repo, ref(baseBranch));
+  const branchSha = await revParse(repo, ref(branch));
+  await mergeTree(repo, baseSha, branchSha);
 }

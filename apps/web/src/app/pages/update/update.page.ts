@@ -107,6 +107,18 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
               <dt>Repo</dt>
               <dd>{{ u.repoName }}</dd>
             </div>
+            @if (u.linkedRepos.length > 0) {
+              <div class="facts__wide">
+                <dt>Also touches</dt>
+                <dd class="facts__linked">
+                  @for (repo of u.linkedRepos; track repo.repoId) {
+                    <span class="chip chip--violet mono" [title]="repo.worktreePath ?? repo.name">{{
+                      repo.name
+                    }}</span>
+                  }
+                </dd>
+              </div>
+            }
             <div>
               <dt>Base</dt>
               <dd>{{ u.baseBranch }}</dd>
@@ -625,6 +637,10 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
     }
     .facts__branch {
       overflow-wrap: anywhere;
+    }
+    .facts__linked {
+      flex-wrap: wrap;
+      gap: var(--space-1);
     }
     .risk {
       width: auto;

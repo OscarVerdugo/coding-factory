@@ -16,6 +16,7 @@ import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
+import { RepoSelect } from './repo-select';
 
 /** How long to wait for a server that restarts during a merge. */
 const RETRY_MS = 500;
@@ -30,7 +31,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
  */
 @Component({
   selector: 'app-merge-panel',
-  imports: [UiButton, UiEmptyState, LucideCircleAlert, LucideGitMerge, LucideUpload],
+  imports: [UiButton, UiEmptyState, RepoSelect, LucideCircleAlert, LucideGitMerge, LucideUpload],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let u = update();
@@ -38,6 +39,12 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
       <section class="panel" aria-labelledby="merged-title">
         <div class="panel__header">
           <h2 class="panel__title" id="merged-title">Merged</h2>
+          <app-repo-select
+            selectId="merged-repo"
+            [update]="u"
+            [selected]="repoId()"
+            (changed)="switchRepo($event)"
+          />
         </div>
         <ui-empty-state title="Merged into {{ u.baseBranch }}" [description]="mergedText()">
           <svg icon lucideGitMerge aria-hidden="true"></svg>
@@ -65,6 +72,12 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
       <section class="panel" aria-labelledby="merge-title">
         <div class="panel__header">
           <h2 class="panel__title" id="merge-title">Merge</h2>
+          <app-repo-select
+            selectId="merge-repo"
+            [update]="u"
+            [selected]="repoId()"
+            (changed)="switchRepo($event)"
+          />
         </div>
         @if (error(); as message) {
           <div class="panel__body">
@@ -168,6 +181,8 @@ export class MergePanel {
   /** The update was merged. */
   readonly stateChanged = output<void>();
 
+  /** The repo shown and pushed, for a multi-repo update. Undefined = the main repo. */
+  protected readonly repoId = signal<number | undefined>(undefined);
   protected readonly git = signal<GitSummary | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly acting = signal<'push' | 'push-base' | 'merge' | null>(null);
@@ -194,6 +209,10 @@ export class MergePanel {
     if (g.uncommitted > 0) {
       return 'The worktree has uncommitted changes. Commit them in the Diff tab.';
     }
+    if (g.otherUncommitted.length > 0) {
+      const repos = g.otherUncommitted.map((other) => other.repoName).join(', ');
+      return `${repos} has uncommitted changes. Commit them in the Diff tab.`;
+    }
     if (g.baseCheckout.dirty) {
       return `${g.baseCheckout.path} has uncommitted changes. Commit or stash them, then come back.`;
     }
@@ -210,7 +229,8 @@ export class MergePanel {
     const worktree = u.worktreePath
       ? 'The worktree folder is still being deleted, or could not be deleted.'
       : 'The worktree was removed.';
-    return `${worktree} The branch ${u.branch} is kept in ${u.repoName}.`;
+    const repos = [u.repoName, ...u.linkedRepos.map((repo) => repo.name)].join(', ');
+    return `${worktree} The branch ${u.branch} is kept in ${repos}.`;
   });
 
   private loadSeq = 0;
@@ -225,11 +245,17 @@ export class MergePanel {
     });
   }
 
+  protected switchRepo(repoId: number | undefined): void {
+    this.repoId.set(repoId);
+    this.git.set(null);
+    void this.reload();
+  }
+
   private async reload(): Promise<void> {
     const seq = ++this.loadSeq;
     this.error.set(null);
     try {
-      const git = await this.api.getGitSummary(this.update().id);
+      const git = await this.api.getGitSummary(this.update().id, this.repoId());
       if (seq === this.loadSeq) this.git.set(git);
     } catch (error) {
       if (seq === this.loadSeq) this.error.set(errorMessage(error));
@@ -253,7 +279,7 @@ export class MergePanel {
     // A push does not change the update: only the git summary is refreshed.
     this.acting.set('push');
     try {
-      this.git.set(await this.api.push(this.update().id, 'branch'));
+      this.git.set(await this.api.push(this.update().id, 'branch', this.repoId()));
       this.toast.success('Pushed', `${g.branch} is on ${g.remote}.`);
     } catch (error) {
       this.toast.error('Could not push', errorMessage(error));
@@ -276,7 +302,7 @@ export class MergePanel {
     if (!ok) return;
     this.acting.set('push-base');
     try {
-      this.git.set(await this.api.push(this.update().id, 'base'));
+      this.git.set(await this.api.push(this.update().id, 'base', this.repoId()));
       this.toast.success('Pushed', `${g.baseBranch} is on ${g.remote}.`);
     } catch (error) {
       this.toast.error(`Could not push ${g.baseBranch}`, errorMessage(error));
@@ -286,15 +312,28 @@ export class MergePanel {
   }
 
   protected async merge(): Promise<void> {
-    const g = this.git();
     const u = this.update();
-    if (!g || this.acting()) return;
+    if (!this.git() || this.acting()) return;
+    // The confirmation describes the main repo, whichever repo is on screen.
+    let g: GitSummary | null;
+    try {
+      g = this.repoId() === undefined ? this.git() : await this.api.getGitSummary(u.id);
+    } catch (error) {
+      this.toast.error('Could not merge', errorMessage(error));
+      return;
+    }
+    if (!g) return;
     const where = g.baseCheckout.path
       ? `Runs git merge --no-ff in ${g.baseCheckout.path}, where ${g.baseBranch} is checked out.`
       : `${g.baseBranch} is not checked out, so the merge commit is made without touching any folder.`;
+    const repos = [u.repoName, ...u.linkedRepos.map((repo) => repo.name)];
+    const all =
+      repos.length > 1
+        ? ` Every repo of the update is merged: ${repos.join(', ')}. If any of them cannot merge, none is merged.`
+        : '';
     const ok = await this.confirmer.confirm({
       title: `Merge ${u.key} into ${g.baseBranch}?`,
-      message: `${where} Then the worktree is removed; the branch is kept. Nothing is pushed. If there are conflicts, nothing changes.`,
+      message: `${where}${all} Then the worktree is removed; the branch is kept. Nothing is pushed. If there are conflicts, nothing changes.`,
       target: `${g.branch} → ${g.baseBranch}`,
       detailsLabel: plural(g.commits.length, 'commit'),
       details: g.commits.map(commitLine),

@@ -52,6 +52,22 @@ export const AddRepoRequest = z.object({
 export type AddRepoRequest = z.infer<typeof AddRepoRequest>;
 
 /**
+ * Body of `POST /api/projects/:id/repos/scan`: adds every git repo directly inside the
+ * folder. Only one level is read, never the whole tree.
+ */
+export const ScanReposRequest = z.object({
+  path: z.string().min(1),
+});
+export type ScanReposRequest = z.infer<typeof ScanReposRequest>;
+
+export const ScanReposResponse = z.object({
+  added: z.array(Repo),
+  /** Repos found but not added, with the reason. */
+  skipped: z.array(z.object({ path: z.string(), reason: z.string() })),
+});
+export type ScanReposResponse = z.infer<typeof ScanReposResponse>;
+
+/**
  * Body of `PATCH /api/repos/:id`. Null or only spaces clears the command; anything else
  * must pass `parseSetupCommand`.
  */

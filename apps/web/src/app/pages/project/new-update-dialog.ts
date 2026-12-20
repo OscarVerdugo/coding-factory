@@ -13,7 +13,10 @@ export interface NewUpdateData {
   repos: Repo[];
 }
 
-/** Captures an idea: a title, the repo it touches and free notes. Closes with the new update. */
+/**
+ * Captures an idea: a title, the repo it touches (plus, optionally, other repos of the project)
+ * and free notes. Closes with the new update.
+ */
 @Component({
   selector: 'app-new-update-dialog',
   imports: [FormsModule, UiButton, UiField, LucideX],
@@ -59,12 +62,34 @@ export interface NewUpdateData {
             name="repo"
             aria-describedby="update-repo-msg"
             [(ngModel)]="repoId"
+            (ngModelChange)="mainChanged($event)"
           >
             @for (repo of data.repos; track repo.id) {
               <option [ngValue]="repo.id">{{ repo.name }} · {{ repo.baseBranch }}</option>
             }
           </select>
         </ui-field>
+        @if (data.repos.length > 1) {
+          <fieldset class="field linked" aria-describedby="update-linked-msg">
+            <legend class="field__label">Also touches</legend>
+            <div class="linked__options">
+              @for (repo of otherRepos(); track repo.id) {
+                <label class="linked__option">
+                  <input
+                    type="checkbox"
+                    [name]="'linked-' + repo.id"
+                    [checked]="linked().has(repo.id)"
+                    (change)="toggle(repo.id)"
+                  />
+                  <span class="mono truncate">{{ repo.name }}</span>
+                </label>
+              }
+            </div>
+            <p class="field__hint" id="update-linked-msg">
+              Optional. Each repo gets its own branch and worktree; one agent works on all.
+            </p>
+          </fieldset>
+        }
         <ui-field
           label="Notes"
           for="update-notes"
@@ -107,6 +132,32 @@ export interface NewUpdateData {
       display: grid;
       gap: var(--space-4);
     }
+    .linked {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    .linked legend {
+      padding: 0;
+      margin-bottom: var(--space-1);
+    }
+    .linked__options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2) var(--space-4);
+    }
+    .linked__option {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+      font-size: var(--text-sm);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .linked__option input {
+      accent-color: var(--accent);
+    }
   `,
 })
 export class NewUpdateDialog {
@@ -117,8 +168,29 @@ export class NewUpdateDialog {
   protected title = '';
   protected notes = '';
   protected repoId = this.data.repos[0]?.id ?? 0;
+  /** Other repos the update touches (ADR 0011). */
+  protected readonly linked = signal<ReadonlySet<number>>(new Set());
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
+
+  protected otherRepos(): Repo[] {
+    return this.data.repos.filter((repo) => repo.id !== this.repoId);
+  }
+
+  protected toggle(repoId: number): void {
+    const next = new Set(this.linked());
+    if (next.has(repoId)) next.delete(repoId);
+    else next.add(repoId);
+    this.linked.set(next);
+  }
+
+  /** The main repo cannot also be linked. */
+  protected mainChanged(repoId: number): void {
+    if (!this.linked().has(repoId)) return;
+    const next = new Set(this.linked());
+    next.delete(repoId);
+    this.linked.set(next);
+  }
 
   protected async create(): Promise<void> {
     const title = this.title.trim();
@@ -130,6 +202,7 @@ export class NewUpdateDialog {
         title,
         repoId: this.repoId,
         ...(this.notes.trim().length > 0 ? { notes: this.notes } : {}),
+        ...(this.linked().size > 0 ? { linkedRepoIds: [...this.linked()] } : {}),
       });
       this.ref.close(update);
     } catch (error) {
