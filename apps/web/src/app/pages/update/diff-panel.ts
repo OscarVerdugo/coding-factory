@@ -15,14 +15,11 @@ import {
   LucideCircleAlert,
   LucideGitBranch,
   LucideGitCommitHorizontal,
-  LucideGitMerge,
   LucideMessageSquare,
   LucideRefreshCw,
-  LucideUpload,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
 import { DiffView, type DiffMode } from '../../editor/diff-view';
-import { ConfirmService } from '../../ui/confirm';
 import { UiButton } from '../../ui/button';
 import { UiEmptyState } from '../../ui/empty-state';
 import { ToastService } from '../../ui/toast';
@@ -37,14 +34,9 @@ const STATUS_LETTER: Record<DiffFile['status'], { letter: string; tone: string; 
 /** States where the diff and the review actions are shown. */
 const REVIEWABLE = new Set<Update['state']>(['agent_done', 'in_review', 'qa', 'ready_to_merge']);
 
-const commitLine = (c: { sha: string; subject: string }) => `${c.sha.slice(0, 7)} ${c.subject}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/**
- * The Diff tab: what the update changed, the commit box, the review (approve or request
- * changes) and the git actions (push, merge). Push and merge confirm first and show the
- * commits they affect (ADR 0004).
- */
+/** The Diff tab: what changed, the commit box and the review (approve or request changes). */
 @Component({
   selector: 'app-diff-panel',
   imports: [
@@ -55,347 +47,241 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
     LucideCircleAlert,
     LucideGitBranch,
     LucideGitCommitHorizontal,
-    LucideGitMerge,
     LucideMessageSquare,
     LucideRefreshCw,
-    LucideUpload,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let u = update();
-    @if (u.state === 'merged') {
-      <section class="panel" aria-labelledby="merged-title">
-        <div class="panel__header">
-          <h2 class="panel__title" id="merged-title">Merged</h2>
-        </div>
-        <ui-empty-state
-          title="Merged into {{ u.baseBranch }}"
-          description="The worktree was removed. The branch {{ u.branch }} is kept in {{
-            u.repoName
-          }}."
-        >
-          <svg icon lucideGitMerge aria-hidden="true"></svg>
-          @if (git(); as g) {
-            @if (g.remote && g.baseUnpushed.length > 0) {
-              <button
-                ui-button
-                type="button"
-                [loading]="acting() === 'push-base'"
-                (click)="pushBase()"
-              >
-                <svg lucideUpload aria-hidden="true"></svg>Push {{ g.baseBranch }}
-              </button>
-            } @else if (g.remote) {
-              <p class="subtle mono">{{ g.baseBranch }} is up to date on {{ g.remote }}</p>
-            }
-          }
-        </ui-empty-state>
-      </section>
-    } @else {
-      <section class="panel diff" aria-labelledby="diff-title">
-        <div class="panel__header diff__header">
-          <h2 class="panel__title" id="diff-title">Changes</h2>
-          @if (diff(); as d) {
-            <span
-              class="mono subtle diff__branch truncate"
-              [title]="d.branch + ' → ' + d.baseBranch"
-            >
-              {{ d.branch }} → {{ d.baseBranch }}
-            </span>
-            <span class="mono diff__stats">
-              <span>{{ plural(d.files.length, 'file') }}</span>
-              <span class="add">+{{ totals().additions }}</span>
-              <span class="del">−{{ totals().deletions }}</span>
-              <span>{{ plural(d.commits.length, 'commit') }}</span>
-            </span>
-            @if (d.behindBase > 0) {
-              <span class="chip chip--warn" title="The base branch moved since this branch started">
-                {{ d.baseBranch }} +{{ d.behindBase }}
-              </span>
-            }
-          }
-          <span class="diff__tools">
-            <div class="segmented" role="group" aria-label="Diff layout">
-              <button
-                type="button"
-                class="segmented__item"
-                [attr.aria-pressed]="mode() === 'unified'"
-                (click)="mode.set('unified')"
-              >
-                Unified
-              </button>
-              <button
-                type="button"
-                class="segmented__item"
-                [attr.aria-pressed]="mode() === 'split'"
-                (click)="mode.set('split')"
-              >
-                Split
-              </button>
-            </div>
-            <button
-              ui-button
-              variant="ghost"
-              size="sm"
-              icon
-              type="button"
-              aria-label="Reload the diff"
-              title="Reload the diff"
-              [loading]="loading()"
-              (click)="reload()"
-            >
-              <svg lucideRefreshCw aria-hidden="true"></svg>
-            </button>
+    <section class="panel diff" aria-labelledby="diff-title">
+      <div class="panel__header diff__header">
+        <h2 class="panel__title" id="diff-title">Changes</h2>
+        @if (diff(); as d) {
+          <span class="mono subtle diff__branch truncate" [title]="d.branch + ' → ' + d.baseBranch">
+            {{ d.branch }} → {{ d.baseBranch }}
           </span>
-        </div>
-
-        @if (u.state === 'running') {
-          <p class="callout diff__note" role="status">
-            The agent is working. The diff shows the worktree as it is now; reload to see more.
-          </p>
+          <span class="mono diff__stats">
+            <span>{{ plural(d.files.length, 'file') }}</span>
+            <span class="add">+{{ totals().additions }}</span>
+            <span class="del">−{{ totals().deletions }}</span>
+            <span>{{ plural(d.commits.length, 'commit') }}</span>
+          </span>
+          @if (d.behindBase > 0) {
+            <span class="chip chip--warn" title="The base branch moved since this branch started">
+              {{ d.baseBranch }} +{{ d.behindBase }}
+            </span>
+          }
         }
-
-        @if (error(); as message) {
-          <p class="callout callout--danger diff__note" role="alert">
-            <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
-          </p>
-        } @else if (diff(); as d) {
-          @if (d.files.length === 0) {
-            <ui-empty-state
-              compact
-              title="No changes yet"
-              description="The branch has the same files as {{ d.baseBranch }}."
+        <span class="diff__tools">
+          <div class="segmented" role="group" aria-label="Diff layout">
+            <button
+              type="button"
+              class="segmented__item"
+              [attr.aria-pressed]="mode() === 'unified'"
+              (click)="mode.set('unified')"
             >
-              <svg icon lucideGitBranch aria-hidden="true"></svg>
-            </ui-empty-state>
-          } @else {
-            <div class="diff__body">
-              <nav class="files" aria-label="Changed files">
-                <ul class="files__list">
-                  @for (f of d.files; track f.path) {
-                    <li>
-                      <button
-                        type="button"
-                        class="file"
-                        [class.file--active]="f.path === selected()"
-                        [attr.aria-current]="f.path === selected() ? 'true' : null"
-                        (click)="select(f.path)"
+              Unified
+            </button>
+            <button
+              type="button"
+              class="segmented__item"
+              [attr.aria-pressed]="mode() === 'split'"
+              (click)="mode.set('split')"
+            >
+              Split
+            </button>
+          </div>
+          <button
+            ui-button
+            variant="ghost"
+            size="sm"
+            icon
+            type="button"
+            aria-label="Reload the diff"
+            title="Reload the diff"
+            [loading]="loading()"
+            (click)="reload()"
+          >
+            <svg lucideRefreshCw aria-hidden="true"></svg>
+          </button>
+        </span>
+      </div>
+
+      @if (u.state === 'running') {
+        <p class="callout diff__note" role="status">
+          The agent is working. The diff shows the worktree as it is now; reload to see more.
+        </p>
+      }
+
+      @if (error(); as message) {
+        <p class="callout callout--danger diff__note" role="alert">
+          <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
+        </p>
+      } @else if (diff(); as d) {
+        @if (d.files.length === 0) {
+          <ui-empty-state
+            compact
+            title="No changes yet"
+            description="The branch has the same files as {{ d.baseBranch }}."
+          >
+            <svg icon lucideGitBranch aria-hidden="true"></svg>
+          </ui-empty-state>
+        } @else {
+          <div class="diff__body">
+            <nav class="files" aria-label="Changed files">
+              <ul class="files__list">
+                @for (f of d.files; track f.path) {
+                  <li>
+                    <button
+                      type="button"
+                      class="file"
+                      [class.file--active]="f.path === selected()"
+                      [attr.aria-current]="f.path === selected() ? 'true' : null"
+                      (click)="select(f.path)"
+                    >
+                      <span
+                        class="file__status mono status--{{ letter(f).tone }}"
+                        [title]="letter(f).label"
+                        >{{ letter(f).letter }}</span
                       >
+                      <span class="file__path mono truncate-start" [title]="f.path">{{
+                        f.path
+                      }}</span>
+                      @if (f.uncommitted) {
                         <span
-                          class="file__status mono status--{{ letter(f).tone }}"
-                          [title]="letter(f).label"
-                          >{{ letter(f).letter }}</span
-                        >
-                        <span class="file__path mono truncate-start" [title]="f.path">{{
-                          f.path
-                        }}</span>
-                        @if (f.uncommitted) {
-                          <span
-                            class="dot dot--warn"
-                            title="Uncommitted"
-                            aria-label="uncommitted"
-                          ></span>
+                          class="dot dot--warn"
+                          title="Uncommitted"
+                          aria-label="uncommitted"
+                        ></span>
+                      }
+                      <span class="file__counts mono">
+                        @if (f.binary) {
+                          bin
+                        } @else {
+                          <span class="add">+{{ f.additions }}</span>
+                          <span class="del">−{{ f.deletions }}</span>
                         }
-                        <span class="file__counts mono">
-                          @if (f.binary) {
-                            bin
-                          } @else {
-                            <span class="add">+{{ f.additions }}</span>
-                            <span class="del">−{{ f.deletions }}</span>
-                          }
-                        </span>
-                      </button>
-                    </li>
+                      </span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            </nav>
+            <div class="viewer">
+              @if (content(); as c) {
+                <div class="viewer__head mono">
+                  <span class="truncate-start" [title]="c.path">{{ c.path }}</span>
+                  @if (selectedFile()?.oldPath; as old) {
+                    <span class="subtle truncate-start" [title]="old">from {{ old }}</span>
                   }
-                </ul>
-              </nav>
-              <div class="viewer">
-                @if (content(); as c) {
-                  <div class="viewer__head mono">
-                    <span class="truncate-start" [title]="c.path">{{ c.path }}</span>
-                    @if (selectedFile()?.oldPath; as old) {
-                      <span class="subtle truncate-start" [title]="old">from {{ old }}</span>
-                    }
-                  </div>
-                  @if (c.binary) {
-                    <p class="viewer__note muted">Binary file. Its content is not shown.</p>
-                  } @else if (c.tooLarge) {
-                    <p class="viewer__note muted">
-                      This file is larger than 1 MB. Open it in your editor.
-                    </p>
-                  } @else {
-                    <app-diff-view
-                      class="viewer__code"
-                      [path]="c.path"
-                      [oldContent]="c.oldContent ?? ''"
-                      [newContent]="c.newContent ?? ''"
-                      [mode]="mode()"
-                    />
-                  }
-                } @else if (fileError(); as message) {
-                  <p class="callout callout--danger diff__note" role="alert">
-                    <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
+                </div>
+                @if (c.binary) {
+                  <p class="viewer__note muted">Binary file. Its content is not shown.</p>
+                } @else if (c.tooLarge) {
+                  <p class="viewer__note muted">
+                    This file is larger than 1 MB. Open it in your editor.
                   </p>
                 } @else {
-                  <div class="viewer__note" aria-busy="true"><span class="skeleton"></span></div>
+                  <app-diff-view
+                    class="viewer__code"
+                    [path]="c.path"
+                    [oldContent]="c.oldContent ?? ''"
+                    [newContent]="c.newContent ?? ''"
+                    [mode]="mode()"
+                  />
                 }
-              </div>
-            </div>
-          }
-        } @else {
-          <div class="panel__body" aria-busy="true">
-            <span class="skeleton"></span>
-            <span class="skeleton"></span>
-          </div>
-        }
-
-        @if (uncommitted() > 0 && canAct()) {
-          <form class="panel__footer commit" (submit)="commit($event)">
-            <label class="cdk-visually-hidden" for="commit-message">Commit message</label>
-            <input
-              id="commit-message"
-              class="input commit__input"
-              placeholder="Commit message"
-              autocomplete="off"
-              [value]="commitMessage()"
-              (input)="commitMessage.set($any($event.target).value)"
-            />
-            <button
-              ui-button
-              type="submit"
-              [disabled]="commitMessage().trim() === '' || acting() !== null"
-              [loading]="acting() === 'commit'"
-            >
-              <svg lucideGitCommitHorizontal aria-hidden="true"></svg>Commit
-              {{ plural(uncommitted(), 'file') }}
-            </button>
-          </form>
-        }
-      </section>
-
-      @if (inReview()) {
-        <section class="panel review" aria-labelledby="review-title">
-          <div class="panel__header">
-            <h2 class="panel__title" id="review-title">Review</h2>
-          </div>
-          <div class="panel__body review__body">
-            @if (git()?.changedSinceApproval) {
-              <p class="callout callout--warn" role="status">
-                <svg lucideCircleAlert aria-hidden="true"></svg>
-                <span
-                  >The code changed since you approved it. Approve it again: every QA check goes
-                  back to pending.</span
-                >
-              </p>
-            }
-            <label class="review__label" for="review-comment"
-              >What should the agent change? It continues its session with your comment.</label
-            >
-            <textarea
-              id="review-comment"
-              class="input review__input"
-              rows="3"
-              [value]="comment()"
-              (input)="comment.set($any($event.target).value)"
-            ></textarea>
-          </div>
-          <div class="panel__footer review__actions">
-            @if (uncommitted() > 0) {
-              <span class="subtle git__hint">Commit the changes to approve.</span>
-            }
-            <button
-              ui-button
-              type="button"
-              [disabled]="comment().trim() === '' || acting() !== null"
-              [loading]="acting() === 'changes'"
-              (click)="requestChanges()"
-            >
-              <svg lucideMessageSquare aria-hidden="true"></svg>Request changes
-            </button>
-            <button
-              ui-button
-              variant="primary"
-              type="button"
-              [disabled]="uncommitted() > 0 || acting() !== null"
-              [loading]="acting() === 'approve'"
-              (click)="approve()"
-            >
-              <svg lucideCheck aria-hidden="true"></svg>Approve code
-            </button>
-          </div>
-        </section>
-      }
-
-      @if (git(); as g) {
-        @if (canAct()) {
-          <section class="panel" aria-labelledby="git-title">
-            <div class="panel__header">
-              <h2 class="panel__title" id="git-title">Git</h2>
-            </div>
-            <dl class="panel__body git">
-              <dt>Branch</dt>
-              <dd class="mono">
-                {{ g.branch }}
-                @if (!g.remote) {
-                  <span class="subtle">· no remote</span>
-                } @else if (!g.branchOnRemote) {
-                  <span class="subtle">· not on {{ g.remote }}</span>
-                } @else if (g.unpushed.length > 0) {
-                  <span class="subtle">· {{ plural(g.unpushed.length, 'commit') }} to push</span>
-                } @else {
-                  <span class="subtle">· up to date on {{ g.remote }}</span>
-                }
-              </dd>
-              <dt>Merge into</dt>
-              <dd class="mono">
-                {{ g.baseBranch }}
-                <span class="subtle">
-                  @if (g.baseCheckout.path; as path) {
-                    · checked out in {{ path
-                    }}{{ g.baseCheckout.dirty ? ', with uncommitted changes' : '' }}
-                  } @else {
-                    · not checked out; merged without touching any folder
-                  }
-                </span>
-              </dd>
-            </dl>
-            <div class="panel__footer git__actions">
-              @if (g.remote) {
-                <button
-                  ui-button
-                  type="button"
-                  [disabled]="acting() !== null || g.unpushed.length === 0"
-                  [loading]="acting() === 'push'"
-                  (click)="pushBranch()"
-                >
-                  <svg lucideUpload aria-hidden="true"></svg>Push branch
-                </button>
-              }
-              @if (u.state === 'ready_to_merge' && !g.changedSinceApproval) {
-                <button
-                  ui-button
-                  variant="primary"
-                  type="button"
-                  [disabled]="acting() !== null || g.baseCheckout.dirty || uncommitted() > 0"
-                  [title]="
-                    g.baseCheckout.dirty
-                      ? 'Commit or stash the changes in ' + g.baseCheckout.path + ' first'
-                      : ''
-                  "
-                  [loading]="acting() === 'merge'"
-                  (click)="merge()"
-                >
-                  <svg lucideGitMerge aria-hidden="true"></svg>Merge into {{ g.baseBranch }}
-                </button>
-              } @else if (u.state === 'qa' && !g.changedSinceApproval) {
-                <span class="subtle git__hint">Pass QA to merge.</span>
+              } @else if (fileError(); as message) {
+                <p class="callout callout--danger diff__note" role="alert">
+                  <svg lucideCircleAlert aria-hidden="true"></svg>{{ message }}
+                </p>
               } @else {
-                <span class="subtle git__hint">Approve the code and pass QA to merge.</span>
+                <div class="viewer__note" aria-busy="true"><span class="skeleton"></span></div>
               }
             </div>
-          </section>
+          </div>
         }
+      } @else {
+        <div class="panel__body" aria-busy="true">
+          <span class="skeleton"></span>
+          <span class="skeleton"></span>
+        </div>
       }
+
+      @if (uncommitted() > 0 && canAct()) {
+        <form class="panel__footer commit" (submit)="commit($event)">
+          <label class="cdk-visually-hidden" for="commit-message">Commit message</label>
+          <input
+            id="commit-message"
+            class="input commit__input"
+            placeholder="Commit message"
+            autocomplete="off"
+            [value]="commitMessage()"
+            (input)="commitMessage.set($any($event.target).value)"
+          />
+          <button
+            ui-button
+            type="submit"
+            [disabled]="commitMessage().trim() === '' || acting() !== null"
+            [loading]="acting() === 'commit'"
+          >
+            <svg lucideGitCommitHorizontal aria-hidden="true"></svg>Commit
+            {{ plural(uncommitted(), 'file') }}
+          </button>
+        </form>
+      }
+    </section>
+
+    @if (inReview()) {
+      <section class="panel review" aria-labelledby="review-title">
+        <div class="panel__header">
+          <h2 class="panel__title" id="review-title">Review</h2>
+        </div>
+        <div class="panel__body review__body">
+          @if (git()?.changedSinceApproval) {
+            <p class="callout callout--warn" role="status">
+              <svg lucideCircleAlert aria-hidden="true"></svg>
+              <span
+                >The code changed since you approved it. Approve it again: every QA check goes back
+                to pending.</span
+              >
+            </p>
+          }
+          <label class="review__label" for="review-comment"
+            >What should the agent change? It continues its session with your comment.</label
+          >
+          <textarea
+            id="review-comment"
+            class="input review__input"
+            rows="3"
+            [value]="comment()"
+            (input)="comment.set($any($event.target).value)"
+          ></textarea>
+        </div>
+        <div class="panel__footer review__actions">
+          @if (uncommitted() > 0) {
+            <span class="subtle git__hint">Commit the changes to approve.</span>
+          }
+          <button
+            ui-button
+            type="button"
+            [disabled]="comment().trim() === '' || acting() !== null"
+            [loading]="acting() === 'changes'"
+            (click)="requestChanges()"
+          >
+            <svg lucideMessageSquare aria-hidden="true"></svg>Request changes
+          </button>
+          <button
+            ui-button
+            variant="primary"
+            type="button"
+            [disabled]="uncommitted() > 0 || acting() !== null"
+            [loading]="acting() === 'approve'"
+            (click)="approve()"
+          >
+            <svg lucideCheck aria-hidden="true"></svg>Approve code
+          </button>
+        </div>
+      </section>
     }
   `,
   styles: `
@@ -544,27 +430,11 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
     .review__input {
       resize: vertical;
     }
-    .review__actions,
-    .git__actions {
+    .review__actions {
       display: flex;
       flex-wrap: wrap;
       justify-content: flex-end;
       gap: var(--space-2);
-    }
-    .git {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-      gap: var(--space-2) var(--space-4);
-      margin: 0;
-      font-size: var(--text-sm);
-    }
-    .git dt {
-      color: var(--text-muted);
-    }
-    .git dd {
-      margin: 0;
-      overflow-wrap: anywhere;
-      font-size: var(--text-xs);
     }
     .git__hint {
       align-self: center;
@@ -589,11 +459,10 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 })
 export class DiffPanel {
   private readonly api = inject(ApiService);
-  private readonly confirmer = inject(ConfirmService);
   private readonly toast = inject(ToastService);
 
   readonly update = input.required<Update>();
-  /** The update's state changed on the server (commit, approve, merge, a fix run started). */
+  /** The update's state changed on the server (commit, approve, a fix run started). */
   readonly stateChanged = output<void>();
 
   protected readonly diff = signal<UpdateDiff | null>(null);
@@ -606,9 +475,7 @@ export class DiffPanel {
   protected readonly mode = signal<DiffMode>('unified');
   protected readonly commitMessage = signal('');
   protected readonly comment = signal('');
-  protected readonly acting = signal<
-    'commit' | 'approve' | 'changes' | 'push' | 'push-base' | 'merge' | null
-  >(null);
+  protected readonly acting = signal<'commit' | 'approve' | 'changes' | null>(null);
 
   protected readonly plural = plural;
   protected readonly letter = (f: DiffFile) => STATUS_LETTER[f.status];
@@ -642,7 +509,7 @@ export class DiffPanel {
   private loadSeq = 0;
 
   constructor() {
-    // Reload when the update changes on the server (a run ended, a commit, a merge).
+    // Reload when the update changes on the server (a run ended, a commit).
     effect(() => {
       const u = this.update();
       void u.state;
@@ -658,7 +525,7 @@ export class DiffPanel {
     this.error.set(null);
     try {
       const [diff, git] = await Promise.all([
-        u.state === 'merged' ? Promise.resolve(null) : this.api.getDiff(u.id),
+        this.api.getDiff(u.id),
         u.branch ? this.api.getGitSummary(u.id) : Promise.resolve(null),
       ]);
       if (seq !== this.loadSeq) return;
@@ -716,77 +583,6 @@ export class DiffPanel {
       await this.api.requestChanges(this.update().id, comment);
       this.comment.set('');
       this.toast.success('Changes requested', 'The agent continues its session with your comment.');
-    });
-  }
-
-  protected async pushBranch(): Promise<void> {
-    const g = this.git();
-    if (!g || !g.remote) return;
-    const ok = await this.confirmer.confirm({
-      title: `Push ${g.branch}?`,
-      message: g.branchOnRemote
-        ? `Sends the new commits of the branch to ${g.remote}. Never forced.`
-        : `Creates the branch on ${g.remote} and sends its commits. Never forced.`,
-      target: `${g.remote} (${g.remoteUrl ?? ''}) ← ${g.branch}`,
-      detailsLabel: plural(g.unpushed.length, 'commit'),
-      details: g.unpushed.map(commitLine),
-      confirmLabel: 'Push branch',
-    });
-    if (!ok) return;
-    // A push does not change the update: only the git summary is refreshed.
-    this.acting.set('push');
-    try {
-      this.git.set(await this.api.push(this.update().id, 'branch'));
-      this.toast.success('Pushed', `${g.branch} is on ${g.remote}.`);
-    } catch (error) {
-      this.toast.error('Could not push', errorMessage(error));
-    } finally {
-      this.acting.set(null);
-    }
-  }
-
-  protected async pushBase(): Promise<void> {
-    const g = this.git();
-    if (!g || !g.remote) return;
-    const ok = await this.confirmer.confirm({
-      title: `Push ${g.baseBranch}?`,
-      message: `Sends the merge to ${g.remote}. Never forced: if ${g.remote} has commits you do not, the push is refused.`,
-      target: `${g.remote} (${g.remoteUrl ?? ''}) ← ${g.baseBranch}`,
-      detailsLabel: plural(g.baseUnpushed.length, 'commit'),
-      details: g.baseUnpushed.map(commitLine),
-      confirmLabel: `Push ${g.baseBranch}`,
-    });
-    if (!ok) return;
-    this.acting.set('push-base');
-    try {
-      this.git.set(await this.api.push(this.update().id, 'base'));
-      this.toast.success('Pushed', `${g.baseBranch} is on ${g.remote}.`);
-    } catch (error) {
-      this.toast.error(`Could not push ${g.baseBranch}`, errorMessage(error));
-    } finally {
-      this.acting.set(null);
-    }
-  }
-
-  protected async merge(): Promise<void> {
-    const g = this.git();
-    const u = this.update();
-    if (!g) return;
-    const where = g.baseCheckout.path
-      ? `Runs git merge --no-ff in ${g.baseCheckout.path}, where ${g.baseBranch} is checked out.`
-      : `${g.baseBranch} is not checked out, so the merge commit is made without touching any folder.`;
-    const ok = await this.confirmer.confirm({
-      title: `Merge ${u.key} into ${g.baseBranch}?`,
-      message: `${where} Then the worktree is removed; the branch is kept. Nothing is pushed. If there are conflicts, nothing changes.`,
-      target: `${g.branch} → ${g.baseBranch}`,
-      detailsLabel: plural(g.commits.length, 'commit'),
-      details: g.commits.map(commitLine),
-      confirmLabel: `Merge into ${g.baseBranch}`,
-    });
-    if (!ok) return;
-    await this.act('merge', 'Could not merge', async () => {
-      await this.api.merge(u.id);
-      this.toast.success('Merged', `${u.key} is in ${g.baseBranch}.`);
     });
   }
 

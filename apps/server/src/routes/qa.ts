@@ -147,9 +147,12 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
 
   async function checklist(update: Found['update']): Promise<QaChecklist> {
     const worktree = update.worktreePath;
-    // Once merged there is no worktree: the checklist is what was merged.
+    // Once merged, the checklist is what was merged; the worktree is gone or being deleted.
     const current =
-      worktree === null || !existsSync(worktree) || update.diffHashQa === null
+      update.state === 'merged' ||
+      worktree === null ||
+      !existsSync(worktree) ||
+      update.diffHashQa === null
         ? true
         : (await headTree(worktree).catch(() => null)) === update.diffHashQa;
     return {
