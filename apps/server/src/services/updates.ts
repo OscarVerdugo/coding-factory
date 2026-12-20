@@ -80,7 +80,7 @@ export function specFile(update: UpdateRow): string {
   return join(update.worktreePath, update.specPath);
 }
 
-export async function readSpec(update: UpdateRow): Promise<Spec> {
+export async function readSpec(update: UpdateRow): Promise<Omit<Spec, 'agentDraft'>> {
   const file = specFile(update);
   let content: string;
   try {

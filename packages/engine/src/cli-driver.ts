@@ -87,6 +87,11 @@ export function buildCliArgs(input: StartRunInput, resumeSessionId?: string): st
   } else {
     args.push('--permission-prompts', 'none');
   }
+  if (input.repoConfigOnly === true) {
+    args.push('--strict-mcp-config', '--setting-sources', 'project,local');
+  }
+  if (input.disableSkills === true) args.push('--disable-slash-commands');
+  if (input.tools !== undefined) args.push('--tools', input.tools.join(','));
   if (resumeSessionId !== undefined) args.push('--resume', resumeSessionId);
   if (input.model !== undefined) args.push('--model', input.model);
   if (input.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(input.maxBudgetUsd));

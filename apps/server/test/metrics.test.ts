@@ -1,7 +1,22 @@
-import { UpdateMetrics, type QaStatus, type RunKind, type UpdateState } from '@factory/shared';
+import {
+  UpdateMetrics,
+  type QaStatus,
+  type RunEvent,
+  type RunKind,
+  type UpdateState,
+} from '@factory/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { auditLog, projects, qaItems, repos, runs, updates, users } from '../src/db/schema';
+import {
+  auditLog,
+  projects,
+  qaItems,
+  repos,
+  runEvents,
+  runs,
+  updates,
+  users,
+} from '../src/db/schema';
 import { GIT_TIMEOUT_MS, agentCommits, get, inReview, passQa, post, useGitIdentity } from './flow';
 import { cleanupTemp, makeApp, type TestApp } from './helpers';
 
@@ -124,6 +139,8 @@ describe('metrics of an update', () => {
             costUsdEstimate: 1.5,
             numTurns: 12,
             agentMs: 620_000,
+            newTokens: null,
+            limitPoints: null,
             missing: null,
             incomplete: 0,
           },
@@ -133,6 +150,8 @@ describe('metrics of an update', () => {
             costUsdEstimate: 0.75,
             numTurns: 4,
             agentMs: 40_000,
+            newTokens: null,
+            limitPoints: null,
             missing: null,
             incomplete: 1,
           },
@@ -142,6 +161,8 @@ describe('metrics of an update', () => {
           costUsdEstimate: 2.25,
           numTurns: 16,
           agentMs: 660_000,
+          newTokens: null,
+          limitPoints: null,
           missing: null,
           incomplete: 1,
         },
@@ -162,6 +183,8 @@ describe('metrics of an update', () => {
       expect((await metrics(id)).runs.kinds[0]).toMatchObject({
         runs: 1,
         agentMs: null,
+        newTokens: null,
+        limitPoints: null,
         missing: 'not_reached',
         incomplete: 0,
       });
@@ -172,6 +195,8 @@ describe('metrics of an update', () => {
         costUsdEstimate: 0.5,
         numTurns: 4,
         agentMs: 60_000,
+        newTokens: null,
+        limitPoints: null,
         missing: null,
         incomplete: 0,
       });
@@ -205,6 +230,8 @@ describe('metrics of an update', () => {
         costUsdEstimate: null,
         numTurns: null,
         agentMs: null,
+        newTokens: null,
+        limitPoints: null,
         missing: 'not_recorded',
         incomplete: 2,
       });
@@ -233,6 +260,8 @@ describe('metrics of an update', () => {
         costUsdEstimate: null,
         numTurns: null,
         agentMs: null,
+        newTokens: null,
+        limitPoints: null,
         missing: 'not_reached',
         incomplete: 0,
       });
@@ -368,6 +397,63 @@ describe('metrics of an update', () => {
     addRun(other, 'fix');
     addCheck(other, 'failed');
     expect(await metrics(id)).toEqual(before);
+  });
+});
+
+describe('tokens and plan limit of a run', () => {
+  it('come from the stored events, across a reset of the limit', async () => {
+    t = await makeApp();
+    nextNumber = 1;
+    ownerId = t.db.select().from(users).get()!.id;
+    projectId = t.db
+      .insert(projects)
+      .values({ userId: ownerId, name: 'Bakery', keyPrefix: 'BAK' })
+      .returning()
+      .get().id;
+    repoId = t.db
+      .insert(repos)
+      .values({ projectId, path: 'C:\\shop', name: 'shop', baseBranch: 'main' })
+      .returning()
+      .get().id;
+    const id = addUpdate('in_review');
+    addRun(id, 'implement');
+    addRun(id, 'fix');
+    const [first, second] = t.db.select().from(runs).all();
+    let seq = 0;
+    const event = (runId: number, payload: RunEvent) =>
+      t.db
+        .insert(runEvents)
+        .values({ runId, seq: ++seq, type: payload.type, payload, raw: null, createdAt: START })
+        .run();
+    const limit = (runId: number, usedPercent: number, resetsAt: string) =>
+      event(runId, {
+        type: 'limit',
+        status: 'allowed',
+        window: 'five_hour',
+        usedPercent,
+        resetsAt,
+      });
+    const usage = (runId: number) =>
+      event(runId, {
+        type: 'usage',
+        inputTokens: 100,
+        outputTokens: 5000,
+        cacheRead: 90_000,
+        cacheWrite: 2000,
+        costUsdEstimate: 0.1,
+      });
+    limit(first!.id, 95, 'a');
+    limit(first!.id, 98, 'a');
+    limit(first!.id, 2, 'b');
+    usage(first!.id);
+    usage(first!.id);
+    // One report alone does not say what the run used.
+    limit(second!.id, 10, 'b');
+
+    const { kinds, total } = (await metrics(id)).runs;
+    expect(kinds[0]).toMatchObject({ kind: 'implement', newTokens: 4200, limitPoints: 5 });
+    expect(kinds[1]).toMatchObject({ kind: 'fix', newTokens: null, limitPoints: null });
+    expect(total).toMatchObject({ newTokens: 4200, limitPoints: 5 });
   });
 });
 

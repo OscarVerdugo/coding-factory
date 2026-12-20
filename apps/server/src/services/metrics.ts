@@ -1,7 +1,7 @@
 import { RunKind, type MissingReason, type RunTotals, type UpdateMetrics } from '@factory/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db';
-import { auditLog, runs } from '../db/schema';
+import { auditLog, runEvents, runs } from '../db/schema';
 import { listQa } from './qa';
 import type { UpdateRow } from './updates';
 
@@ -21,7 +21,50 @@ const hasDuration = (run: RunRow): boolean => agentEnded(run) && (run.durationMs
 const isIncomplete = (run: RunRow): boolean =>
   agentEnded(run) && (!hasDuration(run) || run.numTurns === 0 || run.status === 'stopped');
 
-function sumRuns(rows: readonly RunRow[]): RunTotals {
+/** What the CLI reported during a run, from its stored events. */
+interface Usage {
+  newTokens: number | null;
+  limitPoints: number | null;
+}
+
+const LIMIT_WINDOW = 'five_hour';
+
+function runUsage(db: Db, runId: number): Usage {
+  const events = db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .where(and(eq(runEvents.runId, runId), inArray(runEvents.type, ['usage', 'limit'])))
+    .orderBy(asc(runEvents.seq))
+    .all();
+  let newTokens: number | null = null;
+  let limitPoints: number | null = null;
+  let last: { used: number; resetsAt: string | null } | null = null;
+  for (const { payload: event } of events) {
+    if (event?.type === 'usage') {
+      newTokens = (newTokens ?? 0) + event.inputTokens + event.cacheWrite;
+    } else if (
+      event?.type === 'limit' &&
+      event.window === LIMIT_WINDOW &&
+      event.usedPercent !== null
+    ) {
+      // One report alone says where the limit stands, not what the run used.
+      if (last !== null) {
+        const from = last.resetsAt === event.resetsAt ? last.used : 0;
+        limitPoints = (limitPoints ?? 0) + Math.max(0, event.usedPercent - from);
+      }
+      last = { used: event.usedPercent, resetsAt: event.resetsAt };
+    }
+  }
+  return { newTokens, limitPoints };
+}
+
+/** Null when no run of the group has the figure. */
+function sumKnown(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value) => value !== null);
+  return known.length === 0 ? null : known.reduce((total, value) => total + value, 0);
+}
+
+function sumRuns(rows: readonly RunRow[], usage: ReadonlyMap<number, Usage>): RunTotals {
   const sum = (value: (run: RunRow) => number) => rows.reduce((total, r) => total + value(r), 0);
   const incomplete = rows.filter(isIncomplete).length;
   // Zero is a real figure only when every run has reported its own.
@@ -39,6 +82,8 @@ function sumRuns(rows: readonly RunRow[]): RunTotals {
     costUsdEstimate,
     numTurns,
     agentMs,
+    newTokens: sumKnown(rows.map((run) => usage.get(run.id)?.newTokens ?? null)),
+    limitPoints: sumKnown(rows.map((run) => usage.get(run.id)?.limitPoints ?? null)),
     missing: complete ? null : incomplete > 0 ? 'not_recorded' : 'not_reached',
     incomplete,
   };
@@ -83,7 +128,7 @@ function qaMetrics(db: Db, update: UpdateRow, audit: readonly AuditRow[]): Updat
   };
 }
 
-/** The figures of one update, from `runs`, `qa_items` and `audit_log` only. */
+/** The figures of one update, from `runs`, `run_events`, `qa_items` and `audit_log` only. */
 export function updateMetrics(db: Db, userId: number, update: UpdateRow): UpdateMetrics {
   const rows = db.select().from(runs).where(eq(runs.updateId, update.id)).all();
   const audit = db
@@ -92,15 +137,16 @@ export function updateMetrics(db: Db, userId: number, update: UpdateRow): Update
     .where(and(eq(auditLog.userId, userId), eq(auditLog.target, `update:${update.id}`)))
     .orderBy(asc(auditLog.id))
     .all();
+  const usage = new Map(rows.map((run) => [run.id, runUsage(db, run.id)]));
   const kinds = RunKind.options.flatMap((kind) => {
     const ofKind = rows.filter((run) => run.kind === kind);
-    return ofKind.length > 0 ? [{ kind, ...sumRuns(ofKind) }] : [];
+    return ofKind.length > 0 ? [{ kind, ...sumRuns(ofKind, usage) }] : [];
   });
   return {
     totalTime: totalTime(update, audit),
     runs: {
       kinds,
-      total: sumRuns(rows),
+      total: sumRuns(rows, usage),
       fixes: rows.filter((run) => run.kind === 'fix').length,
       active: rows.some((run) => run.endedAt === null),
     },

@@ -39,7 +39,11 @@ export const RUN_DISALLOWED_TOOLS: readonly string[] = [
   'Bash(git filter-branch:*)',
 ];
 
-/** A `spec` run only reads: plan mode, no edits, read-only git. */
+/**
+ * A `spec` run only reads. It runs in the permission mode of the code runs, because the
+ * code is written in the same session and another mode loses its prompt cache (ADR 0010).
+ * So these rules keep it read-only, not plan mode.
+ */
 export const SPEC_ALLOWED_TOOLS: readonly string[] = [
   'Bash(git status:*)',
   'Bash(git diff:*)',
@@ -49,14 +53,19 @@ export const SPEC_ALLOWED_TOOLS: readonly string[] = [
 ];
 
 export const SPEC_DISALLOWED_TOOLS: readonly string[] = [
-  'Edit',
-  'Write',
-  'NotebookEdit',
-  // Headless plan mode cannot answer this prompt; the answer is the spec itself.
-  'ExitPlanMode',
+  // With a path, not the bare name: that would remove the tool and lose the cache too.
+  'Edit(//**)',
+  'Write(//**)',
+  // Scripts could write files, and in "auto" mode the CLI might let them run.
+  'Bash(node:*)',
+  'Bash(npm:*)',
+  'Bash(npx:*)',
+  'Bash(python:*)',
+  'Bash(git add:*)',
+  'Bash(git commit:*)',
   ...RUN_DISALLOWED_TOOLS,
 ];
 
-/** A `qa_gen` run reads like a `spec` run; its answer is the structured output. */
+/** A `qa_gen` run has its own session, in plan mode; its answer is the structured output. */
 export const QA_ALLOWED_TOOLS = SPEC_ALLOWED_TOOLS;
-export const QA_DISALLOWED_TOOLS = SPEC_DISALLOWED_TOOLS;
+export const QA_DISALLOWED_TOOLS: readonly string[] = ['Edit', 'Write', ...RUN_DISALLOWED_TOOLS];

@@ -368,7 +368,9 @@ describe('setup command of a run', () => {
         },
       ]);
       expect(systemPrompt(0)).toContain('Never push, merge');
-      expect(systemPrompt(0)).toMatch(/`node setup\.js ok`.*Do not run it again/);
+      expect(JSON.stringify(driver.processes[0]!.stdin[0])).toMatch(
+        /`node setup\.js ok`.*Do not run it again/,
+      );
     },
     TIMEOUT_MS,
   );
@@ -379,7 +381,7 @@ describe('setup command of a run', () => {
       await approved(null);
       const first = await ended(await run());
       expect(eventsOf(first, 'setup.started')).toEqual([]);
-      expect(systemPrompt(0)).not.toContain('setup command');
+      expect(JSON.stringify(driver.processes[0]!.stdin[0])).not.toContain('setup command');
 
       // The implement run left a session: neither a fix nor another implement run sets up.
       await setCommand('node setup.js fail');

@@ -35,7 +35,7 @@ import type { RunManager } from '../runs/run-manager';
 import { audit, getOwner, getSettings } from '../services/owner';
 import { findUpdate, setUpdate, toUpdate } from '../services/updates';
 import { listQa, qaPassed, resetQa } from '../services/qa';
-import { startQaGen } from './qa';
+import { separateQa, startQaGen } from './qa';
 import { REVIEWABLE } from './runs';
 
 /** States after the code was approved: QA is bound to the approved code. */
@@ -215,7 +215,7 @@ export async function gitRoutes(
   /**
    * in_review → qa. QA is bound to the committed code (the tree of HEAD): if it is the code
    * QA already checked, the results stand; otherwise every check goes back to pending. With
-   * no checklist yet, a `qa_gen` run writes it (design-v0.1 §7). An approved update can be
+   * no checklist yet and high risk, a `qa_gen` run writes it (design-v0.1 §7). An approved update can be
    * approved again only when its code changed since, e.g. by a commit made outside the app.
    */
   app.post('/api/updates/:id/review/approve', async (request): Promise<Update> => {
@@ -240,7 +240,10 @@ export async function gitRoutes(
       throw new HttpError('conflict', `The code of ${update.key} is already approved.`);
     }
     const items = listQa(db, id);
-    const run = items.length === 0 ? await startQaGen(db, runs, owner.id, { update, repo }) : null;
+    const run =
+      items.length === 0 && separateQa(update)
+        ? await startQaGen(db, runs, owner.id, { update, repo })
+        : null;
     if (update.diffHashQa !== tree) resetQa(db, id);
     const passed = run === null && update.diffHashQa === tree && qaPassed(items);
     const row = setUpdate(db, id, {

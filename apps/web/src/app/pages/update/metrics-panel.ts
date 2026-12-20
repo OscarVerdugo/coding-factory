@@ -24,6 +24,8 @@ interface Row {
   cost: string | null;
   turns: string | null;
   time: string | null;
+  newTokens: string;
+  limit: string;
   missing: string;
 }
 
@@ -87,6 +89,20 @@ interface Row {
                   <th scope="col">Run</th>
                   <th scope="col" class="num">Runs</th>
                   <th scope="col" class="num">Cost</th>
+                  <th
+                    scope="col"
+                    class="num"
+                    title="Tokens sent for the first time: input and cache writes"
+                  >
+                    New tokens
+                  </th>
+                  <th
+                    scope="col"
+                    class="num"
+                    title="Points of the 5-hour plan limit that went by during the runs"
+                  >
+                    5 h limit
+                  </th>
                   <th scope="col" class="num">Turns</th>
                   <th scope="col" class="num">Agent time</th>
                 </tr>
@@ -106,6 +122,12 @@ interface Row {
                         {{ row.missing }}
                       }
                     </td>
+                    <td class="num" [class.missing]="row.newTokens === notRecorded">
+                      {{ row.newTokens }}
+                    </td>
+                    <td class="num" [class.missing]="row.limit === notRecorded">
+                      {{ row.limit }}
+                    </td>
                     <td class="num" [class.missing]="row.turns === null">
                       {{ row.turns ?? row.missing }}
                     </td>
@@ -119,7 +141,8 @@ interface Row {
           </div>
         }
         <p class="metrics__note metrics__note--end subtle">
-          Costs are estimates at list prices, not a bill.
+          Costs are estimates at list prices, not a bill. The 5 h limit counts everything that used
+          your plan during the runs, in whole points.
         </p>
       } @else {
         <div class="panel__body" aria-busy="true">
@@ -216,6 +239,7 @@ export class MetricsPanel {
 
   readonly update = input.required<Update>();
 
+  protected readonly notRecorded = 'Not recorded';
   protected readonly metrics = signal<UpdateMetrics | null>(null);
   protected readonly error = signal<string | null>(null);
 
@@ -316,6 +340,12 @@ export class MetricsPanel {
       cost: totals.costUsdEstimate === null ? null : formatCost(totals.costUsdEstimate),
       turns: totals.numTurns === null ? null : String(totals.numTurns),
       time: totals.agentMs === null ? null : formatLongDuration(totals.agentMs),
+      newTokens:
+        totals.newTokens === null ? this.notRecorded : totals.newTokens.toLocaleString('en-US'),
+      limit:
+        totals.limitPoints === null
+          ? this.notRecorded
+          : `${totals.limitPoints} ${totals.limitPoints === 1 ? 'pt' : 'pts'}`,
       missing: this.missingText(totals.missing),
     };
   }

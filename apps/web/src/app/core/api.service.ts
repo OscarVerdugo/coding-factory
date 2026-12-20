@@ -126,9 +126,12 @@ export class ApiService {
     return firstValueFrom(this.http.post<Update>(`/api/updates/${id}/discard`, {}));
   }
 
-  draftSpec(updateId: number): Promise<SpecDraftResponse> {
+  draftSpec(updateId: number, reply?: string): Promise<SpecDraftResponse> {
     return firstValueFrom(
-      this.http.post<SpecDraftResponse>(`/api/updates/${updateId}/spec/draft`, {}),
+      this.http.post<SpecDraftResponse>(
+        `/api/updates/${updateId}/spec/draft`,
+        reply === undefined ? {} : { reply },
+      ),
     );
   }
 

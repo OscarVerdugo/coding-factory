@@ -318,3 +318,21 @@ describe('setup command', () => {
     expect(long.setupOutput.endsWith('xend')).toBe(true);
   });
 });
+
+describe('the QA checklist in a message', () => {
+  it('is not shown as JSON, complete or still streaming', () => {
+    const message = (text: string): RunEvent => ({
+      type: 'message',
+      messageId: 'm1',
+      text,
+      parentToolUseId: null,
+    });
+    const shown = (log: Parameters<typeof runItems>[0]) =>
+      runItems(log).map((item) => (item.kind === 'assistant' ? item.text : ''))[0];
+    const complete = shown(logFrom([rec(1, message('Done.\n<qa>{"items":[]}</qa>'))]));
+    expect(complete).toMatch(/^Done\.\n\*The manual checks are in the QA tab/);
+    expect(complete).not.toContain('items');
+    expect(shown(addDelta(EMPTY_LOG, 'm1', 'Done.\n<qa>{"items":[{"ti'))).not.toContain('items');
+    expect(shown(logFrom([rec(1, message('Writes a <qa> tag.'))]))).toBe('Writes a <qa> tag.');
+  });
+});

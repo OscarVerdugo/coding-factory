@@ -126,7 +126,10 @@ claude -p
   --include-partial-messages
   --permission-mode <acceptEdits|auto|plan>      (auto: the "Automatic" setting, ADR 0008)
   --permission-prompts host --permission-prompt-tool stdio   (implement runs: the user answers, §4.3)
-  --permission-prompts none                       (spec runs: anything that would prompt is denied)
+  --permission-prompts none                       (spec and qa_gen runs: anything that would prompt is denied)
+  --strict-mcp-config --setting-sources project,local   (only the repo's configuration, ADR 0010)
+  [--disable-slash-commands]                      (when the repo has no skills or commands)
+  --tools <name>,<name>,...
   --allowedTools <rule> <rule> ...                (one argv element per rule)
   --disallowedTools <rule> <rule> ...
   [--resume <sessionId>] [--model <id>] [--max-budget-usd <n>]
@@ -138,7 +141,8 @@ Tool rules (`apps/server/src/runs/permissions.ts`, Oscar's call 2026-12-17) let 
 - **Always denied** (ADR 0004; deny wins over allow and over the repo's settings): `git push|merge|rebase|reset|branch|checkout|switch|clean|worktree|remote|tag|update-ref|filter-branch`.
 - Anything else that would prompt goes to the user (§4.3). Checked with a real run on 2.1.351 (fixture `permission-rules`): tests ran, the commit landed on the update's branch, `git push` was denied.
 
-- Not `--bare`: bare mode skips the user's login and settings.
+- Not `--bare`: bare mode skips the user's login and the repo's hooks.
+- What a run loads is in `apps/server/src/runs/profile.ts` ([ADR 0010](decisions/0010-one-lean-session-per-update.md)). The `spec`, `implement` and `fix` runs of an update share one session, so their mode, tools, model and system prompt must be equal: a difference loses the prompt cache.
 - `--input-format stream-json` keeps the process open, so the user can send messages to a running agent. Interrupt is a `control_request` with subtype `interrupt` on stdin.
 - The process runs with `cwd` = the worktree. Its environment is the server's, minus `FACTORY_*` and Claude Code's parent-session markers (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`).
 - **Contract check.** These flags were checked against `claude --help` of Claude Code 2.1.351 on 2026-12-17 (`TESTED_CLAUDE_VERSION` in `packages/engine`). At startup the server runs `claude --version` and warns if the version differs from the tested one. The event mapping is tested against stream-json recorded from that version in `packages/engine/fixtures/cli-2.1.351/` (text only, tools with a denied command, budget, interrupt, resume with a steer message, tool rules, spec draft in plan mode, and the permission bridge: allow, deny, interrupt while a request waits). The `FakeDriver` runs the real driver over a fake process that replays them.
@@ -170,14 +174,14 @@ any state ──▶ discarded (branch kept)
 | Transition | Trigger | Side effects |
 |---|---|---|
 | idea → spec_draft | User clicks "Write it myself" or "Draft with agent" | Branch `factory/<KEY>-<slug>` and worktree created from the base branch; skeleton `specs/<KEY>.md` written in the worktree, seeded with the idea's notes. "Draft with agent" then starts a `spec` run (below) |
-| spec_draft → spec_draft | User clicks "Draft with agent" (confirmation: the new draft replaces the file) | Run of kind `spec` in the worktree: plan mode, `Edit`/`Write`/`NotebookEdit`/`ExitPlanMode` denied, only read-only git allowed. The prompt carries the idea's notes and the current spec. When the run ends `done`, the server writes the text inside the last `<spec></spec>` of the agent's answer to `specs/<KEY>.md`; with no such block the file is kept and the run's end message says why. The update stays in spec_draft for the user to edit and approve. While a run is active, saving, approving and discarding the spec are refused, and the editor is read-only |
+| spec_draft → spec_draft | User clicks "Draft with agent" (confirmation: the new draft replaces the file) | Run of kind `spec` in the worktree: the mode of the code runs, with edits, scripts and commits denied by rules and only read-only git allowed. The prompt carries the idea's notes and the current spec. When the run ends `done`, the server writes the text inside the last `<spec></spec>` of the agent's answer to `specs/<KEY>.md`; with no such block the file is kept and the run's end message says why. The agent can add `<questions></questions>`: the Spec tab shows them with a box to answer, and the answer goes on from the draft in the same session (a new one after 55 minutes). The update stays in spec_draft for the user to edit and approve. While a run is active, saving, approving and discarding the spec are refused, and the editor is read-only |
 | spec_draft → spec_approved | User clicks Approve | The client sends the hash of the spec it showed; the server refuses if the file on disk differs. Hash saved; saving a different spec later sends the update back to spec_draft. The value of the spec's `**Risk:**` line becomes the update's risk; a line without one valid value leaves the risk as it was |
-| spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree. If the repo has a setup command and no `implement` or `fix` run of the update has a session yet, the server runs it in the worktree first ([ADR 0009](decisions/0009-setup-commands-without-a-shell.md)). The agent starts only if it exits with code 0, and its system prompt says the command already ran. If the last `implement` or `fix` run did not finish, the new run resumes its session and tells the agent to continue; "Start over" starts a new session in the same worktree |
+| spec_approved → running | User clicks Run | Refused if the spec on disk is not the approved one, or another run is working in the same repo. Run of kind `implement` in the update's worktree. If the repo has a setup command and no `implement` or `fix` run of the update has a session yet, the server runs it in the worktree first ([ADR 0009](decisions/0009-setup-commands-without-a-shell.md)). The agent starts only if it exits with code 0, and its first message says the command already ran. The first run continues the session of the last draft if it ended less than 55 minutes ago. If the last `implement` or `fix` run did not finish, the new run resumes its session and tells the agent to continue; "Start over" starts a new session in the same worktree |
 | running → in_review | An `implement` run ends with `done` | `agent_done` is passed through at once: the diff is ready in the Diff tab. (In a repo with the seeds installed, the Stop hook keeps the run going until its checks pass. This repo uses `.claude/hooks/quality-gate.mjs`.) |
 | running → spec_approved | Run ends any other way (`error`, which includes the usage limit, `budget`, `stopped`, a failed setup command, or the server restarted during the run) | The run keeps its events and reason; the user can continue it. A failed or stopped setup runs again on the next try. Discard is refused while a run is active |
 | in_review → running | User clicks "Request changes" with a comment | Run of kind `fix` that resumes the agent's last session with the comment (a new session with the spec if there is none). When it ends, however it ends, the update is back in in_review |
 | in_review → in_review | User commits from the Diff tab | Commits everything in the worktree with the user's git identity. A commit in ready_to_merge also sends the update back to in_review |
-| in_review → qa | User clicks "Approve code" | Refused while the worktree has uncommitted changes. QA is bound to the approved code (§7). With no checklist yet, a `qa_gen` run writes it; otherwise the items are kept and go back to pending. If the code is the one QA already passed, the update goes straight to ready_to_merge |
+| in_review → qa | User clicks "Approve code" | Refused while the worktree has uncommitted changes. QA is bound to the approved code (§7). With no checklist yet and high risk, a `qa_gen` run writes it; otherwise the items are kept and go back to pending. If the code is the one QA already passed, the update goes straight to ready_to_merge |
 | qa → running | User fails one or more items with a note, then clicks "Send failures to the agent" | One run of kind `fix` with every failed item and its note. It resumes the last session that wrote code (`implement` or `fix`). When it ends, however it ends, the update is back in in_review |
 | qa → ready_to_merge | Last item passed, or "Finish QA" on an empty checklist (confirmation: nobody checked the change by hand) | Failing, resetting or adding an item takes the update back to qa |
 | qa, ready_to_merge → qa | The code changed after approval (e.g. a commit made outside the app) and the user clicks "Approve code" again | Merge and QA results are refused until then. Every item goes back to pending |
@@ -204,11 +208,12 @@ Never: force push, branch deletion of unmerged work, `reset --hard` on user bran
 
 ## 7. Manual QA checklist
 
-- Generated when the update first enters `qa`, and again when the user clicks Regenerate (confirmation: the list is replaced). A `qa_gen` run, read-only like a `spec` run, reads the spec and the diff and returns JSON validated with `--json-schema`, then again with Zod on the server:
+- Written by the agent that wrote the code: its last message ends with the list as JSON in `<qa></qa>`, validated with Zod when the run ends. A `fix` run writes a new list only when the checks change; it replaces the agent's items and keeps the user's.
+- With high risk, a separate `qa_gen` run writes it when the update first enters `qa` (ADR 0010). The same run answers Generate and Regenerate (confirmation: the list is replaced) at any risk. It is read-only, in plan mode, reads the spec and the diff and returns JSON validated with `--json-schema`, then again with Zod. The list in both cases:
   `{ items: [{ title, steps: string[], expected, source: "criterion" | "diff", risk: "low" | "medium" | "high" }] }`
 - Rules for the generator: one item per acceptance criterion that needs a human eye; extra items for risky areas in the diff (auth, money, migrations, UI changes); no items for things tests already prove.
 - The user can edit, add or delete items. Each item can be passed or failed with a note.
-- If the answer is not a valid checklist, the run's end message says why; the user adds items by hand or regenerates.
+- If there is no valid checklist, the QA tab says why; the user adds items by hand or regenerates.
 - The checklist is bound to the approved code: `updates.diff_hash_qa` is the git tree of the branch's `HEAD`, so commits that leave the same code keep the results. If the code changes, approving it again resets every item to pending, keeping the items and notes. Merge compares the tree once more.
 
 ## 8. Data model (SQLite, Drizzle)
@@ -235,12 +240,12 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added.
 2. **Project:** repo cards (branch, dirty files, ahead/behind, setup command) and the updates board, one column per state.
 3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
-   - **Spec:** markdown editor and preview, "Draft with agent", Approve.
+   - **Spec:** markdown editor and preview, "Draft with agent", the agent's questions and a box to answer them, Approve.
    - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, the setup command with its live output, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
    - **QA:** checklist with pass/fail and notes (backtick pairs show as inline code, no other markdown), add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Merge:** the last step, opened when QA passes: Push branch, Merge into base (or why it is blocked), and Push base after the merge. Each one behind a confirmation. Discard is below the tabs.
-   - **Metrics:** total time from the start of the spec to the merge, agent time, fix runs, QA checks (now, and failed at least once), and runs, cost, turns and agent time by run kind. Read from `runs`, `qa_items` and `audit_log`; a figure the logs do not have shows why, never 0. In every state but `idea`.
+   - **Metrics:** total time from the start of the spec to the merge, agent time, fix runs, QA checks (now, and failed at least once), and runs, cost, new tokens, points of the 5-hour limit, turns and agent time by run kind. Read from `runs`, `run_events`, `qa_items` and `audit_log`; a figure the logs do not have shows why, never 0. In every state but `idea`.
 4. **Settings:** allowed roots, worktrees folder, default model, agent permissions (ask or automatic), detected `claude` version and login status (`claude auth status`, read-only).
 
 ## 10. API (first cut)

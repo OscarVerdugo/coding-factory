@@ -1,4 +1,5 @@
-import { renderMarkdown } from './markdown';
+import { TestBed } from '@angular/core/testing';
+import { Markdown, renderMarkdown } from './markdown';
 
 describe('renderMarkdown', () => {
   it('renders spec markdown: headings, task lists and code', () => {
@@ -18,5 +19,17 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('<script');
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('javascript:');
+  });
+});
+
+describe('Markdown', () => {
+  it('styles the rendered HTML, so ordered lists show their numbers', () => {
+    const fixture = TestBed.createComponent(Markdown);
+    fixture.componentRef.setInput('source', '1. Which days?\n2. What text?\n');
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    document.body.append(el);
+    expect(getComputedStyle(el.querySelector('ol')!).listStyleType).toBe('decimal');
+    fixture.destroy();
   });
 });

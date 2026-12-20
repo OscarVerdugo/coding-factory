@@ -19,7 +19,14 @@ import {
   RUN_ALLOWED_TOOLS,
   RUN_DISALLOWED_TOOLS,
 } from '../runs/permissions';
-import { QA_SYSTEM_PROMPT, RUN_SYSTEM_PROMPT, qaFixPrompt, qaGenPrompt } from '../runs/prompts';
+import { readOnlyProfile, sessionProfile } from '../runs/profile';
+import {
+  QA_SYSTEM_PROMPT,
+  RUN_SYSTEM_PROMPT,
+  extractQa,
+  qaFixPrompt,
+  qaGenPrompt,
+} from '../runs/prompts';
 import type { RunManager } from '../runs/run-manager';
 import { audit, getOwner, getSettings, writePermissionMode } from '../services/owner';
 import {
@@ -29,6 +36,7 @@ import {
   findQaItem,
   listQa,
   qaPassed,
+  replaceAgentQa,
   setQaItem,
   toQaItem,
 } from '../services/qa';
@@ -62,11 +70,46 @@ function generating(runs: RunManager, updateId: number): boolean {
   return latest?.kind === 'qa_gen' && latest.endedAt === null;
 }
 
-/** Why the newest `qa_gen` run wrote no checklist, or null when it did its job. */
+/**
+ * Who writes the checklist: the agent that wrote the code, at the end of its run, except
+ * for high risk. There a separate `qa_gen` run reads the diff with fresh eyes (Oscar's
+ * call, 2026-12-20, ADR 0010).
+ */
+export const separateQa = (update: Found['update']): boolean => update.risk === 'high';
+
+/** The newest valid `<qa>` checklist of a run that wrote code, or null. */
+function writtenChecklist(runs: RunManager, runId: number): QaGenOutput | null {
+  for (const text of runs.answers(runId)) {
+    const output = parseQaOutput(extractQa(text));
+    if (output !== null) return output;
+  }
+  return null;
+}
+
+/** Saves the checklist that a finished `implement` or `fix` run ended with, if it has one. */
+export function saveWrittenChecklist(
+  db: Db,
+  runs: RunManager,
+  userId: number,
+  updateId: number,
+  runId: number,
+): void {
+  const output = writtenChecklist(runs, runId);
+  if (output === null) return;
+  replaceAgentQa(db, updateId, output.items);
+  audit(db, userId, 'qa.generate', `update:${updateId}`, { runId, items: output.items.length });
+}
+
+/** Why the agent's last attempt wrote no checklist, or null when it did its job. */
 function generationProblem(runs: RunManager, updateId: number): string | null {
-  const run = runs.listRuns(updateId).find((r) => r.kind === 'qa_gen');
-  if (run === undefined || run.endedAt === null || run.endMessage === NOTHING_TO_CHECK) return null;
-  return run.endMessage;
+  for (const run of runs.listRuns(updateId)) {
+    if (run.kind === 'qa_gen') {
+      return run.endedAt === null || run.endMessage === NOTHING_TO_CHECK ? null : run.endMessage;
+    }
+    // A fix without a checklist leaves the earlier one as it was.
+    if (run.kind !== 'spec' && writtenChecklist(runs, run.id) !== null) return null;
+  }
+  return 'The agent finished without a valid checklist. Generate it, or add the checks by hand.';
 }
 
 /**
@@ -109,7 +152,7 @@ export async function startQaGen(
       allowedTools: QA_ALLOWED_TOOLS,
       disallowedTools: QA_DISALLOWED_TOOLS,
       jsonSchema: QA_JSON_SCHEMA,
-      ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+      ...readOnlyProfile(worktree, settings),
     },
     onEnd: (reason, { lastText }) => {
       // However the run ends, clients reload the update: the checklist is no longer generating.
@@ -312,6 +355,7 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
         prompt: qaFixPrompt(
           update.key,
           failed,
+          !separateQa(update),
           spec !== null ? { path: update.specPath!, content: spec.content } : undefined,
         ),
         permissionMode: writePermissionMode(settings),
@@ -319,9 +363,12 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...(settings.defaultModel !== null ? { model: settings.defaultModel } : {}),
+        ...sessionProfile(update.worktreePath!, settings),
       },
-      onEnd: () => {
+      onEnd: (reason) => {
+        if (reason === 'done' && !separateQa(update)) {
+          saveWrittenChecklist(db, runs, owner.id, id, run.id);
+        }
         setUpdate(db, id, { state: 'in_review' });
       },
     });

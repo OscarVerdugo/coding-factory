@@ -34,7 +34,12 @@ const DRAFT: Update = {
   specPath: 'specs/VBA-2.md',
 };
 
-const SPEC: Spec = { content: '# VBA-2: Book by phone\n', hash: 'a'.repeat(64), approved: false };
+const SPEC: Spec = {
+  content: '# VBA-2: Book by phone\n',
+  hash: 'a'.repeat(64),
+  approved: false,
+  agentDraft: null,
+};
 
 const RUN: Run = {
   id: 1,
@@ -149,6 +154,7 @@ describe('UpdatePage', () => {
       content: '# VBA-2\n\n- [ ] books a slot\n',
       hash: 'b'.repeat(64),
       approved: false,
+      agentDraft: null,
     };
     put.flush(saved);
     (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
@@ -226,6 +232,39 @@ describe('UpdatePage', () => {
       expect(text(el)).toContain('The agent is drafting this spec');
       expect(el.querySelector<HTMLTextAreaElement>('#spec-editor')?.readOnly).toBe(true);
     });
+    fixture.destroy();
+  });
+
+  it('shows the questions of the draft and sends the answer', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(DRAFT);
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+    (await nextRequest(http, '/api/updates/5/spec')).flush({
+      ...SPEC,
+      agentDraft: { questions: '1. Sundays too?' },
+    });
+
+    const el = fixture.nativeElement as HTMLElement;
+    const reply = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = el.querySelector<HTMLTextAreaElement>('#spec-reply');
+      if (!found) throw new Error('no answer field');
+      return found;
+    });
+    expect(text(el)).toContain('The agent has questions');
+    const send = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Send answer'),
+    )!;
+    expect(send.disabled).toBe(true);
+    reply.value = ' Only Saturdays. ';
+    reply.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(send.disabled).toBe(false);
+    send.click();
+    const req = await nextRequest(http, '/api/updates/5/spec/draft');
+    expect(req.request.body).toEqual({ reply: 'Only Saturdays.' });
     fixture.destroy();
   });
 

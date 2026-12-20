@@ -211,6 +211,13 @@ export const RunDetail = z.object({
 });
 export type RunDetail = z.infer<typeof RunDetail>;
 
+/** Body of `POST /api/updates/:id/spec/draft`. */
+export const SpecDraftRequest = z.object({
+  /** The user's answer to the agent's draft: it goes on from that draft instead of a new one. */
+  reply: z.string().trim().min(1).max(20_000).optional(),
+});
+export type SpecDraftRequest = z.infer<typeof SpecDraftRequest>;
+
 /** Response of `POST /api/updates/:id/spec/draft`: the spec run and the update (started if it was an idea). */
 export const SpecDraftResponse = z.object({ run: Run, update: Update });
 export type SpecDraftResponse = z.infer<typeof SpecDraftResponse>;

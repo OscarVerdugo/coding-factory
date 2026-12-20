@@ -1,6 +1,6 @@
 # 0008: Automatic permissions use the CLI's auto mode
 
-Status: Accepted (2026-12-19). Adds an option to ADR 0006.
+Status: Accepted (2026-12-19). Adds an option to ADR 0006. Changed by ADR 0010: `spec` runs use the mode of the code runs, read-only through deny rules.
 
 ## Context
 Runs that write code ask the user for every command outside the allow list (ADR 0006). Agents often write one-off scripts and long command chains: none has a rule that could match the next one, so "always for this update" does not help and the run stops to wait. Oscar asked for a setting that lets runs go on without him (2026-12-19).
