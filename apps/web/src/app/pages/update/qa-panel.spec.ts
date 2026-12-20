@@ -107,6 +107,73 @@ describe('QaPanel', () => {
     expect(text(el)).toContain('0/2 passed');
   });
 
+  describe('inline code', () => {
+    const codes = (root: Element | null) =>
+      [...root!.querySelectorAll('code')].map((c) => c.textContent);
+    const withItem = (patch: Partial<QaItem>): QaChecklist => ({
+      ...CHECKLIST,
+      items: [{ ...ITEM, ...patch }],
+    });
+
+    it('shows backtick pairs as code in the title, the steps and the expected result', async () => {
+      await open(
+        UPDATE,
+        withItem({
+          title: 'Run `npm test` in the repo',
+          steps: ['Open `apps/web/src/main.ts` and `README.md`', 'Read it'],
+          expected: 'It prints `ok` twice',
+        }),
+      );
+      const title = el.querySelector('.qa-item__title')!;
+      expect(codes(title)).toEqual(['npm test']);
+      // Exact text: no backticks and no extra spaces around the code.
+      expect(title.textContent).toBe('Run npm test in the repo');
+      const steps = el.querySelectorAll('.qa-item__steps li');
+      expect(codes(steps[0]!)).toEqual(['apps/web/src/main.ts', 'README.md']);
+      expect(steps[0]!.textContent).toBe('Open apps/web/src/main.ts and README.md');
+      expect(codes(steps[1]!)).toEqual([]);
+      const expected = el.querySelector<HTMLElement>('.qa-item__expected')!;
+      expect(codes(expected)).toEqual(['ok']);
+      expect(text(expected).trim()).toBe('Expect It prints ok twice');
+    });
+
+    it('keeps an unpaired backtick as written', async () => {
+      await open(UPDATE, withItem({ title: 'Use the ` key', steps: ['Press ` then `x`'] }));
+      const title = el.querySelector('.qa-item__title')!;
+      expect(codes(title)).toEqual([]);
+      expect(title.textContent).toBe('Use the ` key');
+      const step = el.querySelector('.qa-item__steps li')!;
+      expect(codes(step)).toEqual([' then ']);
+      expect(step.textContent).toBe('Press  then x`');
+    });
+
+    it('never renders HTML or other markdown', async () => {
+      const raw = '`<b>bold</b>` and <i>x</i> **y**';
+      await open(UPDATE, withItem({ title: raw, steps: [raw], expected: raw }));
+      expect(el.querySelector('b, i, strong, em')).toBeNull();
+      expect(codes(el)).toEqual(['<b>bold</b>', '<b>bold</b>', '<b>bold</b>']);
+      for (const selector of ['.qa-item__title', '.qa-item__steps li', '.qa-item__expected']) {
+        expect(el.querySelector(selector)!.textContent).toContain('<b>bold</b> and <i>x</i> **y**');
+      }
+    });
+
+    it('keeps the raw text in the edit form and in the button labels', async () => {
+      const title = 'Run `npm test`';
+      await open(
+        UPDATE,
+        withItem({ title, steps: ['Open `a.ts`', 'Read `b.ts`'], expected: 'Prints `ok`' }),
+      );
+      expect(button(el, `Delete ${title}`)).toBeDefined();
+      button(el, `Edit ${title}`)!.click();
+      fixture.detectChanges();
+      const value = (id: string) =>
+        el.querySelector<HTMLInputElement | HTMLTextAreaElement>(id)!.value;
+      expect(value('#qa-title-input')).toBe(title);
+      expect(value('#qa-steps-input')).toBe('Open `a.ts`\nRead `b.ts`');
+      expect(value('#qa-expected-input')).toBe('Prints `ok`');
+    });
+  });
+
   it('passes a check; the last pass reports the new state', async () => {
     await open(UPDATE, CHECKLIST);
     button(items()[0]!, 'Pass')!.click();
