@@ -14,3 +14,5 @@ Starting material copied from a study lesson on coding factories (2026-12-16). T
 | `repo-template/.github/workflows/claude.yml` | Claude Code GitHub Action triggered from issues and comments |
 | `parallel-run.sh` | Prototype: parallel headless runs in git worktrees |
 | `metrics.py` | Prototype: weekly report from a CSV task log (replaced by the app's DB in v0.3) |
+
+This repo runs an adapted copy in its own `.claude/`: the hooks are Node scripts (they also work on Windows without bash), the quality gate skips read-only runs and unchanged code, and a `PreToolUse` hook enforces ADR 0004.
