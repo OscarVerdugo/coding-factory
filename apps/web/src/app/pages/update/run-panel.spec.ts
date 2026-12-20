@@ -109,6 +109,7 @@ describe('RunPanel', () => {
     button(el, 'Run agent')!.click();
     const start = await nextRequest(http, '/api/updates/5/run');
     expect(start.request.method).toBe('POST');
+    expect(start.request.body).toEqual({ fresh: false });
     start.flush(RUN);
     const detail: RunDetail = {
       run: RUN,
@@ -151,7 +152,7 @@ describe('RunPanel', () => {
 
     const select = () => el.querySelector<HTMLSelectElement>('#run-select')!;
     await until(() => expect(select()).not.toBeNull());
-    expect(button(el, 'Run again')).toBeDefined();
+    expect(button(el, 'Continue')).toBeDefined();
     expect([...select().options].map((o) => text(o).trim())).toEqual([
       '#2 · Implementation · Stopped',
       '#1 · Spec draft · Done',
@@ -162,6 +163,65 @@ describe('RunPanel', () => {
     select().dispatchEvent(new Event('change'));
     (await nextRequest(http, '/api/updates/5/runs/8')).flush({ run: spec, events: [] });
     await until(() => expect(select().value).toBe('8'));
+  });
+
+  it('continues an unfinished implementation, or starts over', async () => {
+    const cut: Run = { ...RUN, status: 'error', endMessage: "Claude's usage limit was reached." };
+    fixture.componentRef.setInput('update', UPDATE);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([cut]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({ run: cut, events: [] });
+    await until(() => expect(text(el)).toContain('the agent keeps its session'));
+    expect(text(el)).toContain("Claude's usage limit was reached.");
+
+    button(el, 'Start over')!.click();
+    const fresh = await nextRequest(http, '/api/updates/5/run');
+    expect(fresh.request.body).toEqual({ fresh: true });
+    fresh.flush({ message: 'busy' }, { status: 409, statusText: 'Conflict' });
+    await until(() => expect(button(el, 'Start over')!.disabled).toBe(false));
+
+    button(el, 'Continue')!.click();
+    const resumed = await nextRequest(http, '/api/updates/5/run');
+    expect(resumed.request.body).toEqual({ fresh: false });
+  });
+
+  it('says what the agent is doing, for how long, and warns about the limit', async () => {
+    fixture.componentRef.setInput('update', { ...UPDATE, state: 'running' });
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5/runs')).flush([RUN]);
+    (await nextRequest(http, '/api/updates/5/runs/9')).flush({ run: RUN, events: [] });
+    await until(() => expect(text(el)).toContain('Running'));
+
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    live.emit({
+      type: 'run.event',
+      topic: 'update:5',
+      runId: 9,
+      seq: null,
+      event: { type: 'activity', kind: 'tool', tool: 'Bash' },
+      at: ago(45_500),
+    });
+    live.emit({
+      type: 'run.event',
+      topic: 'update:5',
+      runId: 9,
+      seq: 1,
+      event: {
+        type: 'limit',
+        status: 'warning',
+        window: 'five_hour',
+        usedPercent: 96,
+        resetsAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      at: ago(0),
+    });
+    await until(() => {
+      expect(text(el)).toMatch(/Writing a command…\s*4[5-9]s/);
+      expect(text(el)).toContain('96% of your 5-hour usage limit is used.');
+    });
+
+    live.emit({ type: 'run.changed', topic: 'update:5', run: { ...RUN, status: 'done' } });
+    await until(() => expect(text(el)).not.toContain('Writing a command'));
   });
 
   it('renders live output: streaming text, tool cards, denials and the end', async () => {
@@ -311,6 +371,7 @@ describe('RunPanel', () => {
   it('shows a failed setup open after a reload, with its reason and output', async () => {
     const failed: Run = {
       ...RUN,
+      sessionId: null,
       status: 'error',
       endMessage: 'The setup command "npm ci" failed, so the agent did not start.',
     };

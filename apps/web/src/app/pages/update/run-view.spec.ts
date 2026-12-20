@@ -1,11 +1,15 @@
 import type { RunEvent, RunEventRecord } from '@factory/shared';
 import {
   EMPTY_LOG,
+  addActivity,
   addDelta,
   addSetupOutput,
   addStored,
   formatCost,
+  formatElapsed,
   isSettingUp,
+  limitWarning,
+  liveStatus,
   logFrom,
   pendingPermissions,
   permissionOutcome,
@@ -24,6 +28,83 @@ const started: RunEvent = {
   claudeVersion: '2.1.351',
   permissionMode: 'acceptEdits',
 };
+
+describe('live status', () => {
+  const later = '2026-12-17T00:00:30.000Z';
+  const call: RunEvent = {
+    type: 'tool.call',
+    id: 't1',
+    name: 'Bash',
+    input: { command: 'npm test' },
+    parentToolUseId: null,
+  };
+
+  it('follows the agent: working, writing a command, running it, working', () => {
+    expect(liveStatus(EMPTY_LOG)).toBeNull();
+    let log = logFrom([rec(1, started)]);
+    expect(liveStatus(log)).toEqual({ label: 'Working', since: at });
+
+    log = addActivity(log, { type: 'activity', kind: 'tool', tool: 'Bash' }, later);
+    expect(liveStatus(log)).toEqual({ label: 'Writing a command', since: later });
+    // A report of the limit does not end the step.
+    log = addStored(log, [rec(2, limit('allowed'))]);
+    expect(liveStatus(log)?.label).toBe('Writing a command');
+
+    log = addStored(log, [rec(3, call)]);
+    expect(liveStatus(log)).toEqual({ label: 'Running a command', since: at });
+    log = addStored(log, [rec(4, { type: 'tool.result', id: 't1', ok: true, summary: '' })]);
+    expect(liveStatus(log)?.label).toBe('Working');
+    expect(
+      liveStatus(addActivity(log, { type: 'activity', kind: 'thinking', tool: null }, at))?.label,
+    ).toBe('Thinking');
+  });
+
+  it('is silent while text streams or the agent waits for the user', () => {
+    expect(liveStatus(addDelta(logFrom([rec(1, started)]), 'm1', 'hi'))).toBeNull();
+    const asking = logFrom([
+      rec(1, call),
+      rec(2, {
+        type: 'permission.request',
+        requestId: 'r1',
+        toolUseId: 't1',
+        tool: 'Bash',
+        input: {},
+        description: null,
+        reason: null,
+        rule: null,
+      }),
+    ]);
+    expect(liveStatus(asking)).toBeNull();
+  });
+
+  it('counts whole seconds', () => {
+    expect(formatElapsed(-5)).toBe('0s');
+    expect(formatElapsed(45_900)).toBe('45s');
+    expect(formatElapsed(104_000)).toBe('1m 44s');
+  });
+});
+
+function limit(status: 'allowed' | 'warning' | 'rejected', window = 'five_hour'): RunEvent {
+  return { type: 'limit', status, window, usedPercent: 96, resetsAt: '2026-12-17T01:00:00.000Z' };
+}
+
+describe('limit warning', () => {
+  const now = new Date('2026-12-17T00:30:00.000Z');
+
+  it('warns from the last report, until the limit resets', () => {
+    const close = logFrom([rec(1, limit('allowed')), rec(2, limit('warning'))]);
+    expect(limitWarning(close, now)).toMatch(/^96% of your 5-hour usage limit is used\. It resets/);
+    expect(limitWarning(close, new Date('2026-12-17T01:00:00.000Z'))).toBeNull();
+    expect(limitWarning(addStored(close, [rec(3, limit('allowed'))]), now)).toBeNull();
+    expect(limitWarning(EMPTY_LOG, now)).toBeNull();
+  });
+
+  it('names the weekly limit', () => {
+    expect(limitWarning(logFrom([rec(1, limit('warning', 'seven_day'))]), now)).toContain(
+      'weekly usage limit',
+    );
+  });
+});
 
 describe('run log', () => {
   it('adds stored events in seq order and ignores ones already seen', () => {

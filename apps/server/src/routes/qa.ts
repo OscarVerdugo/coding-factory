@@ -50,12 +50,23 @@ export const QA_JSON_SCHEMA: Record<string, unknown> = (() => {
 /** States where the checklist is used: being checked, or passed and waiting for the merge. */
 const QA_STATES: ReadonlySet<string> = new Set(['qa', 'ready_to_merge']);
 
+/** The agent answered, and its answer is that there is nothing to check by hand. */
+const NOTHING_TO_CHECK =
+  'The agent found nothing that needs a manual check. Add checks by hand, or finish QA.';
+
 type Found = ReturnType<typeof findUpdate>;
 
 /** True while the newest run of the update is a `qa_gen` run that has not ended. */
 function generating(runs: RunManager, updateId: number): boolean {
   const [latest] = runs.listRuns(updateId);
   return latest?.kind === 'qa_gen' && latest.endedAt === null;
+}
+
+/** Why the newest `qa_gen` run wrote no checklist, or null when it did its job. */
+function generationProblem(runs: RunManager, updateId: number): string | null {
+  const run = runs.listRuns(updateId).find((r) => r.kind === 'qa_gen');
+  if (run === undefined || run.endedAt === null || run.endMessage === NOTHING_TO_CHECK) return null;
+  return run.endMessage;
 }
 
 /**
@@ -113,9 +124,7 @@ export async function startQaGen(
         runId: run.id,
         items: output.items.length,
       });
-      return output.items.length === 0
-        ? 'The agent found nothing that needs a manual check. Add checks by hand, or finish QA.'
-        : null;
+      return output.items.length === 0 ? NOTHING_TO_CHECK : null;
     },
   });
   return run;
@@ -155,10 +164,12 @@ export async function qaRoutes(app: FastifyInstance, { db, runs }: QaRoutesOptio
       update.diffHashQa === null
         ? true
         : (await headTree(worktree).catch(() => null)) === update.diffHashQa;
+    const items = listQa(db, update.id).map(toQaItem);
     return {
-      items: listQa(db, update.id).map(toQaItem),
+      items,
       generating: generating(runs, update.id),
       current,
+      problem: items.length === 0 ? generationProblem(runs, update.id) : null,
     };
   }
 

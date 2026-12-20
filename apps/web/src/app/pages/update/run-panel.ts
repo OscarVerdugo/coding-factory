@@ -12,7 +12,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import type { Run, Update, WsTopicMessage } from '@factory/shared';
+import { unfinishedSession, type Run, type Update, type WsTopicMessage } from '@factory/shared';
 import {
   LucideBan,
   LucideBot,
@@ -46,13 +46,17 @@ import {
   END_REASON_LABEL,
   RUN_KIND_LABEL,
   RUN_STATUS,
+  addActivity,
   addDelta,
   addSetupOutput,
   addStored,
   formatCost,
   formatDuration,
+  formatElapsed,
   isActive,
   isSettingUp,
+  limitWarning,
+  liveStatus,
   pendingPermissions,
   permissionOutcome,
   runItems,
@@ -173,6 +177,18 @@ const STICK_PX = 48;
                 <svg lucideSquare aria-hidden="true"></svg>Stop
               </button>
             } @else if (canRun()) {
+              @if (resumable()) {
+                <button
+                  ui-button
+                  size="sm"
+                  type="button"
+                  title="Starts a new session. Files already changed stay in the worktree."
+                  [disabled]="acting() !== null"
+                  (click)="start(true)"
+                >
+                  Start over
+                </button>
+              }
               <button
                 ui-button
                 size="sm"
@@ -182,7 +198,7 @@ const STICK_PX = 48;
                 (click)="start()"
               >
                 <svg lucidePlay aria-hidden="true"></svg
-                >{{ implemented() ? 'Run again' : 'Run agent' }}
+                >{{ resumable() ? 'Continue' : implemented() ? 'Run again' : 'Run agent' }}
               </button>
             }
           }
@@ -226,6 +242,11 @@ const STICK_PX = 48;
       } @else {
         @if (nextStep(); as next) {
           <p class="callout run-next"><strong>Next:</strong> {{ next }}</p>
+        }
+        @if (limit(); as message) {
+          <p class="callout callout--warn run-next" role="status">
+            <svg lucideTriangleAlert aria-hidden="true"></svg>{{ message }}
+          </p>
         }
         <ol class="log" #log (scroll)="onScroll()" aria-label="Run events">
           @for (item of items(); track item.key) {
@@ -460,6 +481,15 @@ const STICK_PX = 48;
           }
         </ol>
 
+        @if (doing(); as now) {
+          <!-- Outside the log: it stays in view while the user reads back. -->
+          <p class="now">
+            <svg lucideLoaderCircle class="spin" [size]="14" aria-hidden="true"></svg>
+            <span>{{ now.label }}…</span>
+            <span class="mono setup__time">{{ now.elapsed }}</span>
+          </p>
+        }
+
         @if (run(); as r) {
           @if (r.endMessage) {
             <p
@@ -682,7 +712,8 @@ const STICK_PX = 48;
       padding: var(--space-4);
       border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
     }
-    .perm__head {
+    .perm__head,
+    .now {
       display: flex;
       align-items: center;
       gap: var(--space-2);
@@ -736,6 +767,11 @@ const STICK_PX = 48;
       background: var(--border);
     }
     .turn--end {
+      color: var(--text-muted);
+    }
+    .now {
+      padding: 0 var(--space-4) var(--space-4);
+      font-size: var(--text-xs);
       color: var(--text-muted);
     }
     .run-kind {
@@ -796,6 +832,8 @@ export class RunPanel {
   );
   /** An implementation ran before: the button offers another one. */
   protected readonly implemented = computed(() => this.runs().some((r) => r.kind === 'implement'));
+  /** The last implementation did not finish: the server continues its session by default. */
+  protected readonly resumable = computed(() => unfinishedSession(this.runs()) !== null);
   /** A finished run does not say what comes after it; the update's state does. */
   protected readonly nextStep = computed(() => {
     if (this.runs().some((r) => isActive(r.status))) return null;
@@ -803,6 +841,8 @@ export class RunPanel {
       case 'spec_draft':
         return 'review the spec in the Spec tab and approve it.';
       case 'spec_approved':
+        if (this.resumable())
+          return 'the implementation is not finished. Continue it: the agent keeps its session and its changes.';
         return this.implemented()
           ? 'the implementation is not finished. Run the agent again.'
           : 'the spec is approved and nothing is implemented yet. Run the agent to build it.';
@@ -820,6 +860,21 @@ export class RunPanel {
   protected readonly items = computed(() => runItems(this.log()));
   /** The agent has not started yet: there is nothing to interrupt or steer. */
   protected readonly settingUp = computed(() => this.active() && isSettingUp(this.items()));
+  /** Ticks while a run is active, for the elapsed time of the current step. */
+  private readonly now = signal(Date.now());
+  protected readonly doing = computed(() => {
+    if (this.run()?.status !== 'running' || this.settingUp()) return null;
+    const live = liveStatus(this.log());
+    return live === null
+      ? null
+      : { label: live.label, elapsed: formatElapsed(this.now() - Date.parse(live.since)) };
+  });
+  /** Only for the newest run: an older one says nothing about the limit now. */
+  protected readonly limit = computed(() =>
+    this.run() !== null && this.run() === this.runs()[0]
+      ? limitWarning(this.log(), new Date(this.now()))
+      : null,
+  );
   protected readonly waitingOnYou = computed(() => pendingPermissions(this.items()).length);
   protected readonly statusChip = computed(() => {
     const r = this.run();
@@ -860,6 +915,13 @@ export class RunPanel {
         });
         void this.reload();
       });
+    });
+
+    effect((onCleanup) => {
+      if (!this.active()) return;
+      this.now.set(Date.now());
+      const timer = setInterval(() => this.now.set(Date.now()), 1000);
+      onCleanup(() => clearInterval(timer));
     });
 
     // Keep the newest output in view unless the user scrolled up to read.
@@ -905,11 +967,11 @@ export class RunPanel {
     await this.loadRun(runId);
   }
 
-  protected async start(): Promise<void> {
+  protected async start(fresh = false): Promise<void> {
     if (this.acting()) return;
     this.acting.set('start');
     try {
-      const run = await this.api.startRun(this.update().id);
+      const run = await this.api.startRun(this.update().id, fresh);
       this.upsert(run);
       this.selectedId.set(run.id);
       this.log.set(EMPTY_LOG);
@@ -1047,6 +1109,7 @@ export class RunPanel {
   private applyEvent(log: RunLog, m: Extract<WsTopicMessage, { type: 'run.event' }>): RunLog {
     if (m.seq === null) {
       if (m.event.type === 'message.delta') return addDelta(log, m.event.messageId, m.event.text);
+      if (m.event.type === 'activity') return addActivity(log, m.event, m.at);
       return m.event.type === 'setup.output' ? addSetupOutput(log, m.event.text) : log;
     }
     return addStored(log, [{ seq: m.seq, event: m.event, at: m.at }]);

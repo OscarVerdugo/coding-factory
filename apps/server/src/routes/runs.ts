@@ -2,6 +2,8 @@ import {
   AnswerPermissionRequest,
   RequestChangesRequest,
   SendRunMessageRequest,
+  StartRunRequest,
+  unfinishedSession,
   type Run,
   type RunDetail,
 } from '@factory/shared';
@@ -19,6 +21,7 @@ import {
 import {
   RUN_SYSTEM_PROMPT,
   SPEC_SYSTEM_PROMPT,
+  continuePrompt,
   extractSpec,
   fixPrompt,
   implementPrompt,
@@ -61,11 +64,13 @@ export async function runRoutes(
 ): Promise<void> {
   /**
    * spec_approved → running: an `implement` run in the update's worktree. The repo's setup
-   * command runs first, until a session has written code in this worktree.
+   * command runs first, until a session has written code in this worktree. After a run that
+   * did not finish, it continues that session unless the user asks for a fresh one.
    */
   app.post('/api/updates/:id/run', async (request, reply) => {
     const owner = getOwner(db);
     const { id } = parseInput(IdParams, request.params);
+    const { fresh } = parseInput(StartRunRequest, request.body ?? {});
     const { update, repo } = findUpdate(db, owner.id, id);
     if (update.state !== 'spec_approved') {
       throw new HttpError(
@@ -86,17 +91,23 @@ export async function runRoutes(
     }
 
     const settings = getSettings(db, owner.id);
+    const sessionId = fresh ? null : unfinishedSession(runs.listRuns(id));
     const run = runs.start({
       userId: owner.id,
       updateId: id,
       repoId: repo.id,
       kind: 'implement',
+      ...(sessionId !== null ? { resumeSessionId: sessionId } : {}),
       ...(repo.setupCommand !== null && runs.lastSession(id) === null
         ? { setupCommand: repo.setupCommand }
         : {}),
       input: {
         cwd: update.worktreePath!,
-        prompt: implementPrompt(update.key, update.specPath!, spec.content),
+        prompt: (sessionId !== null ? continuePrompt : implementPrompt)(
+          update.key,
+          update.specPath!,
+          spec.content,
+        ),
         permissionMode: writePermissionMode(settings),
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         // Exact rules the user allowed always for this update, in an earlier run.
@@ -112,7 +123,11 @@ export async function runRoutes(
       },
     });
     setUpdate(db, id, { state: 'running' });
-    audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
+    audit(db, owner.id, 'run.start', `update:${id}`, {
+      runId: run.id,
+      kind: run.kind,
+      resumed: sessionId !== null,
+    });
     return reply.code(201).send(run);
   });
 

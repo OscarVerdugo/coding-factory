@@ -1,4 +1,4 @@
-import type { EndReason } from '@factory/shared';
+import { formatReset, type EndReason } from '@factory/shared';
 
 export const SERVER_RESTART_MESSAGE =
   'The server stopped during the run. Run the update again to continue.';
@@ -8,6 +8,9 @@ export interface EndDetails {
   driverError: string | null;
   /** Errors the CLI reported in the last turn's `result`. */
   turnErrors: string[];
+  /** Set when the user's Claude usage limit was used up; `resetsAt` may be unknown. */
+  limit?: { resetsAt: string | null } | null;
+  now?: Date;
 }
 
 /** CLI diagnostics such as `[ede_diagnostic] ...` are for Anthropic, not for the user. */
@@ -33,6 +36,13 @@ export function endMessage(reason: EndReason, details: EndDetails): string | nul
     case 'budget':
       return withDetail('The run reached its cost limit before the agent finished.');
     case 'error':
+      if (details.limit && details.driverError === null) {
+        const reset =
+          details.limit.resetsAt !== null
+            ? ` It resets at ${formatReset(details.limit.resetsAt, details.now ?? new Date())}; try again after that.`
+            : ' Try again after it resets.';
+        return `Claude's usage limit was reached before the agent finished.${reset}`;
+      }
       return withDetail('The run ended with an error before the agent finished.');
   }
 }

@@ -19,7 +19,7 @@ export type RunPermissionMode = z.infer<typeof RunPermissionMode>;
 /**
  * Why a turn or a run ended.
  * - `done`: the agent finished its turn.
- * - `error`: the CLI reported an error, or the process failed.
+ * - `error`: the CLI reported an error (the usage limit is one), or the process failed.
  * - `interrupted`: the user interrupted the turn.
  * - `budget`: `--max-budget-usd` was reached.
  * - `stopped`: the user stopped the process.
@@ -63,6 +63,25 @@ export const RunEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('user.message'), text: z.string() }),
   /** Streaming text of an assistant message. Deltas with the same `messageId` belong together. */
   z.object({ type: z.literal('message.delta'), messageId: z.string(), text: z.string() }),
+  /**
+   * The agent started to think or to write a tool call, which is only shown when complete.
+   * Sent live, not stored.
+   */
+  z.object({
+    type: z.literal('activity'),
+    kind: z.enum(['thinking', 'tool']),
+    /** The tool whose call is being written. Null for `thinking`. */
+    tool: z.string().nullable(),
+  }),
+  /** Where the user's Claude plan limit stands, as the CLI last reported it. */
+  z.object({
+    type: z.literal('limit'),
+    status: z.enum(['allowed', 'warning', 'rejected']),
+    /** The CLI's name of the limit, e.g. `five_hour`. */
+    window: z.string().nullable(),
+    usedPercent: z.number().nullable(),
+    resetsAt: z.string().nullable(),
+  }),
   /** A complete assistant text block. */
   z.object({
     type: z.literal('message'),
@@ -204,6 +223,31 @@ export const AnswerPermissionRequest = z.object({
 });
 export type AnswerPermissionRequest = z.infer<typeof AnswerPermissionRequest>;
 
+/** Body of `POST /api/updates/:id/run`. */
+export const StartRunRequest = z.object({
+  /** Start a new session even if an unfinished run could be continued. */
+  fresh: z.boolean().default(false),
+});
+export type StartRunRequest = z.infer<typeof StartRunRequest>;
+
+/**
+ * The session a new implementation continues, or null to start one: the newest one that
+ * wrote code, when the newest of those runs did not finish. `runs` is newest first.
+ */
+export function unfinishedSession(runs: readonly Run[]): string | null {
+  const writers = runs.filter((run) => run.kind === 'implement' || run.kind === 'fix');
+  if (writers[0] === undefined || writers[0].status === 'done') return null;
+  return writers.find((run) => run.sessionId !== null)?.sessionId ?? null;
+}
+
+/** When a limit resets, for the user: `10:40 PM`, with the day when it is not today. */
+export function formatReset(resetsAt: string, now: Date): string {
+  const date = new Date(resetsAt);
+  const time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  if (date.toDateString() === now.toDateString()) return time;
+  return `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
 export const SendRunMessageRequest = z.object({
   text: z.string().trim().min(1).max(20_000),
 });
@@ -225,7 +269,7 @@ export const WsTopicMessage = z.discriminatedUnion('type', [
     type: z.literal('run.event'),
     topic: WsTopic,
     runId: z.number().int(),
-    /** Null for streaming deltas and setup output, which are sent live but not stored. */
+    /** Null for streaming deltas, activity and setup output, which are sent live but not stored. */
     seq: z.number().int().nullable(),
     event: RunEvent,
     at: z.string(),

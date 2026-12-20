@@ -307,6 +307,41 @@ describe('runs that hit the budget', () => {
   });
 });
 
+describe('runs cut by the usage limit', () => {
+  it('end as an error with the reason, and the next run continues the session', async () => {
+    const queue = ['usage-limit', 'usage-limit', 'text-only'] as const;
+    let next = 0;
+    const s = await setup(new FakeDriver(() => ({ lines: loadFixture(queue[next++]!) })));
+    const update = await approvedUpdate(s);
+    const start = async (payload?: object) => {
+      const res = await s.t.call({
+        method: 'POST',
+        url: `/api/updates/${update.id}/run`,
+        ...(payload ? { payload } : {}),
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return waitForStatus(s, update.id, res.json<Run>().id, ended);
+    };
+
+    const cut = await start();
+    expect(cut.run.status).toBe('error');
+    expect(cut.run.endMessage).toMatch(/usage limit was reached .* It resets at /);
+    expect((await getUpdate(s, update.id)).state).toBe('spec_approved');
+
+    await start();
+    const resumed = s.driver.processes[1]!;
+    expect(resumed.args[resumed.args.indexOf('--resume') + 1]).toBe(cut.run.sessionId);
+    const prompt = JSON.stringify(resumed.stdin[0]);
+    expect(prompt).toContain('do not start over');
+    expect(prompt).toContain('<spec>');
+
+    const fresh = await start({ fresh: true });
+    expect(s.driver.processes[2]!.args).not.toContain('--resume');
+    expect(fresh.run.status).toBe('done');
+    expect((await getUpdate(s, update.id)).state).toBe('in_review');
+  });
+});
+
 describe('runs after a server restart', () => {
   it('ends runs left open and returns their updates to spec_approved', async () => {
     const dbPath = join(tempDir(), 'factory.db');
