@@ -6,6 +6,11 @@ import type {
   DiffFileContent,
   GitSummary,
   PushRequest,
+  QaChecklist,
+  QaItemInput,
+  QaResultRequest,
+  QaRunResponse,
+  QaState,
   RequestChangesRequest,
   UpdateDiff,
   AddRepoRequest,
@@ -187,6 +192,46 @@ export class ApiService {
 
   merge(updateId: number): Promise<Update> {
     return firstValueFrom(this.http.post<Update>(`/api/updates/${updateId}/merge`, {}));
+  }
+
+  getQa(updateId: number): Promise<QaChecklist> {
+    return firstValueFrom(this.http.get<QaChecklist>(`/api/updates/${updateId}/qa`));
+  }
+
+  addQaItem(updateId: number, item: QaItemInput): Promise<QaState> {
+    return firstValueFrom(this.http.post<QaState>(`/api/updates/${updateId}/qa/items`, item));
+  }
+
+  editQaItem(updateId: number, itemId: number, item: QaItemInput): Promise<QaState> {
+    return firstValueFrom(
+      this.http.put<QaState>(`/api/updates/${updateId}/qa/items/${itemId}`, item),
+    );
+  }
+
+  deleteQaItem(updateId: number, itemId: number): Promise<QaState> {
+    return firstValueFrom(this.http.delete<QaState>(`/api/updates/${updateId}/qa/items/${itemId}`));
+  }
+
+  setQaResult(updateId: number, itemId: number, body: QaResultRequest): Promise<QaState> {
+    return firstValueFrom(
+      this.http.post<QaState>(`/api/updates/${updateId}/qa/items/${itemId}/result`, body),
+    );
+  }
+
+  completeQa(updateId: number): Promise<QaState> {
+    return firstValueFrom(this.http.post<QaState>(`/api/updates/${updateId}/qa/complete`, {}));
+  }
+
+  generateQa(updateId: number): Promise<QaRunResponse> {
+    return firstValueFrom(
+      this.http.post<QaRunResponse>(`/api/updates/${updateId}/qa/generate`, {}),
+    );
+  }
+
+  sendQaFailures(updateId: number): Promise<QaRunResponse> {
+    return firstValueFrom(
+      this.http.post<QaRunResponse>(`/api/updates/${updateId}/qa/send-failures`, {}),
+    );
   }
 
   answerPermission(

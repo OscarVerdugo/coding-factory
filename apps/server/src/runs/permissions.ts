@@ -56,3 +56,7 @@ export const SPEC_DISALLOWED_TOOLS: readonly string[] = [
   'ExitPlanMode',
   ...RUN_DISALLOWED_TOOLS,
 ];
+
+/** A `qa_gen` run reads like a `spec` run; its answer is the structured output. */
+export const QA_ALLOWED_TOOLS = SPEC_ALLOWED_TOOLS;
+export const QA_DISALLOWED_TOOLS = SPEC_DISALLOWED_TOOLS;

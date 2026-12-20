@@ -415,6 +415,10 @@
   font-size: var(--text-sm);
 }
 
+.callout > svg {
+  flex: none;
+}
+
 .callout--danger {
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
   background: var(--danger-soft);

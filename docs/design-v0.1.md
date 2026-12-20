@@ -168,10 +168,10 @@ any state ──▶ discarded (branch kept)
 | running → spec_approved | Run ends any other way (`error`, `budget`, `stopped`, or the server restarted during the run) | The run keeps its events and reason; the user can run again. Discard is refused while a run is active |
 | in_review → running | User clicks "Request changes" with a comment | Run of kind `fix` that resumes the agent's last session with the comment (a new session with the spec if there is none). When it ends, however it ends, the update is back in in_review |
 | in_review → in_review | User commits from the Diff tab | Commits everything in the worktree with the user's git identity. A commit in ready_to_merge also sends the update back to in_review |
-| in_review → ready_to_merge | User clicks "Approve code" (M6) | Refused while the worktree has uncommitted changes. From M7, approval goes to qa instead and the QA checklist gates the merge |
-| in_review → qa | User clicks "Approve code" (M7) | QA checklist generated (§7) |
-| qa → running | User marks an item failed with a note | Resume with the failure as input |
-| qa → ready_to_merge | All QA items passed | QA bound to the current diff hash |
+| in_review → qa | User clicks "Approve code" | Refused while the worktree has uncommitted changes. QA is bound to the approved code (§7). With no checklist yet, a `qa_gen` run writes it; otherwise the items are kept and go back to pending. If the code is the one QA already passed, the update goes straight to ready_to_merge |
+| qa → running | User fails one or more items with a note, then clicks "Send failures to the agent" | One run of kind `fix` with every failed item and its note. It resumes the last session that wrote code (`implement` or `fix`). When it ends, however it ends, the update is back in in_review |
+| qa → ready_to_merge | Last item passed, or "Finish QA" on an empty checklist | Failing, resetting or adding an item takes the update back to qa |
+| qa, ready_to_merge → qa | The code changed after approval (e.g. a commit made outside the app) and the user clicks "Approve code" again | Merge and QA results are refused until then. Every item goes back to pending |
 | ready_to_merge → merged | User clicks Merge, confirms | Merge commit into the base branch, in its clean checkout or without a working tree ([ADR 0007](decisions/0007-merge-into-the-base-branch.md)); conflicts change nothing. Worktree removed, branch kept. Pushing the base branch is a separate button |
 
 Commits: the agent commits on its branch during the run, following the repo's `CLAUDE.md`. The user can also commit from the UI (stage files, edit the message the agent proposed).
@@ -195,11 +195,12 @@ Never: force push, branch deletion of unmerged work, `reset --hard` on user bran
 
 ## 7. Manual QA checklist
 
-- Generated when the update enters `qa`. A short `claude -p` call reads the spec and the diff and returns JSON validated with `--json-schema`, then again with Zod on the server:
+- Generated when the update first enters `qa`, and again when the user clicks Regenerate (confirmation: the list is replaced). A `qa_gen` run, read-only like a `spec` run, reads the spec and the diff and returns JSON validated with `--json-schema`, then again with Zod on the server:
   `{ items: [{ title, steps: string[], expected, source: "criterion" | "diff", risk: "low" | "medium" | "high" }] }`
 - Rules for the generator: one item per acceptance criterion that needs a human eye; extra items for risky areas in the diff (auth, money, migrations, UI changes); no items for things tests already prove.
 - The user can edit, add or delete items. Each item can be passed or failed with a note.
-- The checklist is bound to the diff hash. If the code changes after QA, the checklist resets to pending, keeping the items.
+- If the answer is not a valid checklist, the run's end message says why; the user adds items by hand or regenerates.
+- The checklist is bound to the approved code: `updates.diff_hash_qa` is the git tree of the branch's `HEAD`, so commits that leave the same code keep the results. If the code changes, approving it again resets every item to pending, keeping the items and notes. Merge compares the tree once more.
 
 ## 8. Data model (SQLite, Drizzle)
 
@@ -228,7 +229,7 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
    - **Spec:** markdown editor and preview, "Draft with agent", Approve.
    - **Run:** live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code) and the Git panel (Push branch, Merge into base; Push base after the merge).
-   - **QA:** checklist with pass/fail and notes.
+   - **QA:** checklist with pass/fail and notes, add/edit/delete, Regenerate, Send failures to the agent, Finish QA when empty.
    - **Git:** branch actions (push, merge, discard), each behind a confirmation.
 4. **Settings:** allowed roots, worktrees folder, default model, detected `claude` version and login status (`claude auth status`, read-only).
 
@@ -258,8 +259,11 @@ POST            /updates/:id/runs/:runId/permissions/:requestId   { decision: al
 GET             /updates/:id/diff
 POST            /updates/:id/commit { message } | /push { target: branch|base } | /merge
 POST            /updates/:id/discard   (removes the worktree, keeps the branch)
-POST            /updates/:id/qa/generate
-PATCH           /qa-items/:id
+GET             /updates/:id/qa   (items, whether a run is writing them, whether they match the code)
+POST            /updates/:id/qa/generate | /qa/complete | /qa/send-failures
+POST            /updates/:id/qa/items
+PUT/DELETE      /updates/:id/qa/items/:itemId
+POST            /updates/:id/qa/items/:itemId/result   { status: pending|passed|failed, note }
 GET             /settings  PATCH /settings
 ```
 

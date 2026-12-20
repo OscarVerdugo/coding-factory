@@ -26,6 +26,14 @@ export async function revParse(cwd: string, rev: string): Promise<string> {
   return (await runGit(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])).trim();
 }
 
+/**
+ * The tree of `HEAD`: the committed code, whatever commits led to it. QA results are bound
+ * to it (design-v0.1 §7), so a rebase that keeps the code keeps QA, and any change resets it.
+ */
+export async function headTree(cwd: string): Promise<string> {
+  return (await runGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'])).trim();
+}
+
 /** Commits in `range` (e.g. `a..b`), newest first. */
 export async function listCommits(cwd: string, range: string): Promise<BranchCommit[]> {
   const output = await runGit(cwd, ['log', '--format=%H%x09%s', range, '--']);

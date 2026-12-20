@@ -17,7 +17,8 @@ export type FixtureName =
   | 'spec-draft'
   | 'permission-allow'
   | 'permission-deny'
-  | 'permission-interrupt';
+  | 'permission-interrupt'
+  | 'qa-gen';
 
 /** Reads a recorded fixture as stdout lines. */
 export function loadFixture(name: FixtureName, version: string = TESTED_CLAUDE_VERSION): string[] {

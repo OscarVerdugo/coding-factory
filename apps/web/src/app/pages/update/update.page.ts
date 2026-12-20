@@ -17,7 +17,6 @@ import {
   LucideCheck,
   LucideCircleAlert,
   LucideFileText,
-  LucideGitBranch,
   LucideSave,
 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
@@ -28,6 +27,7 @@ import { UiButton } from '../../ui/button';
 import { ConfirmService } from '../../ui/confirm';
 import { ToastService } from '../../ui/toast';
 import { DiffPanel } from './diff-panel';
+import { QaPanel } from './qa-panel';
 import { RunPanel } from './run-panel';
 import { isActive, logFrom, pendingPermissions, runItems } from './run-view';
 import { Markdown } from '../../shared/markdown';
@@ -48,13 +48,17 @@ const DIFF_STATES: ReadonlySet<UpdateState> = new Set([
   'merged',
 ]);
 
-type Tab = 'spec' | 'run' | 'diff';
+/** States with a QA checklist: the QA tab exists. */
+const QA_STATES: ReadonlySet<UpdateState> = new Set(['qa', 'ready_to_merge', 'merged']);
+
+type Tab = 'spec' | 'run' | 'diff' | 'qa';
 
 @Component({
   selector: 'app-update-page',
   imports: [
     RouterLink,
     DiffPanel,
+    QaPanel,
     Markdown,
     RunPanel,
     UiButton,
@@ -62,7 +66,6 @@ type Tab = 'spec' | 'run' | 'diff';
     LucideCheck,
     LucideCircleAlert,
     LucideFileText,
-    LucideGitBranch,
     LucideSave,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -200,10 +203,38 @@ type Tab = 'spec' | 'run' | 'diff';
                 }
               </button>
             }
+            @if (hasQa()) {
+              <button
+                ui-button
+                variant="ghost"
+                size="sm"
+                type="button"
+                role="tab"
+                id="tab-qa"
+                aria-controls="tabpanel-qa"
+                class="tab"
+                [class.tab--active]="tab() === 'qa'"
+                [attr.aria-selected]="tab() === 'qa'"
+                [attr.tabindex]="tab() === 'qa' ? 0 : -1"
+                (click)="tab.set('qa')"
+                (keydown)="onTabKey($event)"
+              >
+                QA
+                @if (qaRunActive()) {
+                  <span class="dot dot--violet" aria-label="writing the checklist"></span>
+                } @else if (u.state === 'qa') {
+                  <span class="dot dot--accent" aria-label="checks to do"></span>
+                }
+              </button>
+            }
           </div>
         }
 
-        @if (tab() === 'diff' && hasDiff()) {
+        @if (tab() === 'qa' && hasQa()) {
+          <div role="tabpanel" id="tabpanel-qa" aria-labelledby="tab-qa">
+            <app-qa-panel [update]="u" (stateChanged)="refresh()" (openTab)="tab.set($event)" />
+          </div>
+        } @else if (tab() === 'diff' && hasDiff()) {
           <div role="tabpanel" id="tabpanel-diff" aria-labelledby="tab-diff">
             <!-- CodeMirror is loaded only when the Diff tab opens. -->
             @defer (on immediate) {
@@ -615,6 +646,12 @@ export class UpdatePage {
     const u = this.update();
     return u !== null && u.branch !== null && DIFF_STATES.has(u.state);
   });
+  protected readonly hasQa = computed(() => {
+    const u = this.update();
+    return u !== null && QA_STATES.has(u.state);
+  });
+  /** A `qa_gen` run is writing the checklist. */
+  protected readonly qaRunActive = signal(false);
   /** A `spec` run is drafting: the editor is read-only until it ends. */
   protected readonly specRunActive = signal(false);
   protected readonly drafting = signal(false);
@@ -653,6 +690,7 @@ export class UpdatePage {
         this.specError.set(null);
         this.draft.set('');
         this.specRunActive.set(false);
+        this.qaRunActive.set(false);
         this.waitingOnYou.set(new Set());
         this.stopLive?.();
         // A run that ends changes the update's state and, for a spec draft, the spec itself.
@@ -762,6 +800,11 @@ export class UpdatePage {
     try {
       const fresh = await this.api.getUpdate(u.id);
       this.update.set(fresh);
+      // Approving the code opens QA; sending failures opens the run that fixes them.
+      if (fresh.state !== u.state) {
+        if (fresh.state === 'qa' && u.state !== 'ready_to_merge') this.tab.set('qa');
+        else if (fresh.state === 'running') this.tab.set('run');
+      }
       const wasDrafting = this.specRunActive();
       await this.loadRunState(fresh.id);
       if (fresh.specPath && fresh.worktreePath && !this.dirty()) await this.loadSpec();
@@ -806,6 +849,7 @@ export class UpdatePage {
       const runs = await this.api.listRuns(updateId);
       const active = runs.find((r) => isActive(r.status));
       this.specRunActive.set(active?.kind === 'spec');
+      this.qaRunActive.set(active?.kind === 'qa_gen');
       if (active) {
         const detail = await this.api.getRun(updateId, active.id);
         const pending = pendingPermissions(runItems(logFrom(detail.events)));
@@ -816,11 +860,13 @@ export class UpdatePage {
     } catch {
       // The Run tab shows run errors; the spec stays usable.
       this.specRunActive.set(false);
+      this.qaRunActive.set(false);
     }
   }
 
   private firstTab(state: UpdateState): Tab {
     if (RUN_FIRST.has(state) || this.specRunActive()) return 'run';
+    if (state === 'qa') return 'qa';
     return DIFF_STATES.has(state) ? 'diff' : 'spec';
   }
 
@@ -828,7 +874,9 @@ export class UpdatePage {
   protected onTabKey(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    const tabs: Tab[] = this.hasDiff() ? ['spec', 'run', 'diff'] : ['spec', 'run'];
+    const tabs: Tab[] = ['spec', 'run'];
+    if (this.hasDiff()) tabs.push('diff');
+    if (this.hasQa()) tabs.push('qa');
     const step = event.key === 'ArrowRight' ? 1 : -1;
     const next = tabs[(tabs.indexOf(this.tab()) + step + tabs.length) % tabs.length]!;
     this.tab.set(next);

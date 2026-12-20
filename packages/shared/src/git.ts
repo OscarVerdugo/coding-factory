@@ -98,6 +98,8 @@ export const GitSummary = z.object({
   baseCheckout: BaseCheckout,
   /** Uncommitted files in the update's worktree. */
   uncommitted: z.number().int(),
+  /** The committed code is not the approved one any more: it must be approved again. */
+  changedSinceApproval: z.boolean(),
 });
 export type GitSummary = z.infer<typeof GitSummary>;
 

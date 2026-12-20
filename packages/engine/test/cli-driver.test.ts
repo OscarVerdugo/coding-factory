@@ -120,6 +120,13 @@ describe('buildCliArgs', () => {
     expect(args.slice(-2)).toEqual(['--append-system-prompt', 'Be brief.']);
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('plan');
   });
+
+  it('passes a JSON Schema for the final answer as one argument', () => {
+    const schema = { type: 'object', properties: { items: { type: 'array' } } };
+    const args = buildCliArgs({ ...input, jsonSchema: schema });
+    expect(args[args.indexOf('--json-schema') + 1]).toBe(JSON.stringify(schema));
+    expect(buildCliArgs(input)).not.toContain('--json-schema');
+  });
 });
 
 describe('agentEnv', () => {

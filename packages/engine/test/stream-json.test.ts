@@ -21,6 +21,7 @@ const FIXTURES: FixtureName[] = [
   'permission-allow',
   'permission-deny',
   'permission-interrupt',
+  'qa-gen',
 ];
 
 function mapAll(name: FixtureName): RunEvent[] {
@@ -59,6 +60,23 @@ describe('stream-json mapping (recorded fixtures)', () => {
     const usage = events.find((e) => e.type === 'usage');
     expect(usage).toMatchObject({ outputTokens: 8, cacheRead: 15413, cacheWrite: 19641 });
     expect(usage?.type === 'usage' && usage.costUsdEstimate).toBeCloseTo(0.00408653, 8);
+  });
+
+  it('qa-gen: the structured answer is a StructuredOutput call and the turn result text', () => {
+    const events = mapAll('qa-gen');
+    expect(events[0]).toMatchObject({ type: 'run.started', permissionMode: 'plan' });
+    const structured = events.find((e) => e.type === 'tool.call' && e.name === 'StructuredOutput');
+    expect(structured?.type === 'tool.call' && structured.input).toMatchObject({
+      items: expect.any(Array),
+    });
+    const result = loadFixture('qa-gen')
+      .map((line) => parseLine(line))
+      .map((raw) => (raw === null ? null : readTurnResult(raw)))
+      .find((r) => r !== null);
+    expect(result?.subtype).toBe('success');
+    const answer = JSON.parse(result!.text!) as { items: { title: string }[] };
+    expect(answer.items.length).toBeGreaterThan(0);
+    expect(structured?.type === 'tool.call' && structured.input).toEqual(answer);
   });
 
   it('tools: tool calls, their results and a denied Bash command', () => {

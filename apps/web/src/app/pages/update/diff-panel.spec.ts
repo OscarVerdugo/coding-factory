@@ -78,6 +78,7 @@ const GIT: GitSummary = {
   commits: DIFF.commits,
   baseCheckout: { path: 'C:\\code\\shop', dirty: false },
   uncommitted: 1,
+  changedSinceApproval: false,
 };
 
 const HOURS: DiffFileContent = {
@@ -227,6 +228,16 @@ describe('DiffPanel', () => {
     );
     merge.flush({ ...UPDATE, state: 'merged' });
     await until(() => expect(changed).toHaveBeenCalled());
+  });
+
+  it('asks to approve again, instead of merging, when the code changed after approval', async () => {
+    const clean = { ...DIFF, files: DIFF.files.map((f) => ({ ...f, uncommitted: false })) };
+    const changed = { ...GIT, uncommitted: 0, changedSinceApproval: true };
+    await open({ ...UPDATE, state: 'ready_to_merge' }, clean, changed);
+    const labels = [...el.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '');
+    expect(el.textContent).toContain('The code changed since you approved it');
+    expect(labels.some((l) => l.includes('Approve code'))).toBe(true);
+    expect(labels.some((l) => l.includes('Merge into'))).toBe(false);
   });
 
   it('does nothing when a confirmation is cancelled', async () => {

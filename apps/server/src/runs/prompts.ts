@@ -97,3 +97,74 @@ export function fixPrompt(
       : []),
   ].join('\n');
 }
+
+/** Instructions added to a `qa_gen` run: read-only, answer with the checklist. */
+export const QA_SYSTEM_PROMPT = [
+  'You are running inside coding-factory, a local app that drives Claude Code for its user.',
+  'This is a read-only session to write a manual QA checklist for a change. Read the spec, the diff and the code as needed; do not edit files, do not run commands that change anything, and do not call ExitPlanMode.',
+  'Answer with the checklist in the structured output. A person follows it by hand before the change is merged.',
+].join('\n');
+
+/** First message of a `qa_gen` run: the approved spec and where the change is. */
+export function qaGenPrompt(params: {
+  key: string;
+  title: string;
+  baseBranch: string;
+  mergeBase: string;
+  files: readonly string[];
+  specPath: string;
+  spec: string;
+}): string {
+  const { key, title, baseBranch, mergeBase, files, specPath, spec } = params;
+  return [
+    `Write the manual QA checklist for update ${key}: ${title}.`,
+    '',
+    `The change is the current branch against ${baseBranch}. See it with \`git diff ${mergeBase}\` (committed work: \`git log ${mergeBase}..HEAD\`). Files changed:`,
+    ...files.map((file) => `- ${file}`),
+    '',
+    'Rules:',
+    '- One item per acceptance criterion that needs a human eye (source "criterion").',
+    '- Extra items for risky areas of the diff: auth, money, data deletion, migrations, user-visible UI (source "diff").',
+    '- No items for what the automated tests already prove. An empty list is a valid answer.',
+    '- Each item: a short title, concrete steps a person can follow (commands to run, pages to open, what to click), what they should see, and its risk (low, medium or high).',
+    '- Write steps for this repository as it is: real paths, scripts and URLs you found, not guesses.',
+    '',
+    `The approved spec, from \`${specPath}\`:`,
+    '',
+    '<spec>',
+    spec.trimEnd(),
+    '</spec>',
+  ].join('\n');
+}
+
+/** First message of a `fix` run started from failed QA items. */
+export function qaFixPrompt(
+  key: string,
+  failures: readonly { title: string; steps: readonly string[]; expected: string; note: string }[],
+  spec?: { path: string; content: string },
+): string {
+  return [
+    `The user tested update ${key} by hand and some checks failed:`,
+    '',
+    ...failures.flatMap((item, i) => [
+      `<failure n="${i + 1}">`,
+      `Check: ${item.title}`,
+      ...(item.steps.length > 0 ? ['Steps:', ...item.steps.map((s) => `- ${s}`)] : []),
+      ...(item.expected !== '' ? [`Expected: ${item.expected}`] : []),
+      `What the user saw: ${item.note}`,
+      '</failure>',
+      '',
+    ]),
+    'Fix every failure. Keep the changes small and inside the spec. Make sure typecheck and tests pass, then commit on the current branch with a message that says what QA found. End with a short summary of what you changed and anything you could not fix, and why.',
+    ...(spec
+      ? [
+          '',
+          `The approved spec is in \`${spec.path}\`:`,
+          '',
+          '<spec>',
+          spec.content.trimEnd(),
+          '</spec>',
+        ]
+      : []),
+  ].join('\n');
+}

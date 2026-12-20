@@ -41,6 +41,7 @@ const IdParams = z.object({ id: z.coerce.number().int().positive() });
 export const REVIEWABLE: ReadonlySet<string> = new Set([
   'agent_done',
   'in_review',
+  'qa',
   'ready_to_merge',
 ]);
 
