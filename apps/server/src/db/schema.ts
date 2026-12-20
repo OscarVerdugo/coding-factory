@@ -1,5 +1,13 @@
 import { sql } from 'drizzle-orm';
-import type { Risk, RunEvent, RunKind, RunStatus, UpdateState } from '@factory/shared';
+import type {
+  QaSource,
+  QaStatus,
+  Risk,
+  RunEvent,
+  RunKind,
+  RunStatus,
+  UpdateState,
+} from '@factory/shared';
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const timestamps = {
@@ -168,4 +176,28 @@ export const permissionGrants = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   },
   (table) => [uniqueIndex('permission_grants_update_rule').on(table.updateId, table.rule)],
+);
+
+/**
+ * The manual QA checklist of an update (design-v0.1 §7), in display order. Statuses belong
+ * to the code they were checked on: `updates.diff_hash_qa`.
+ */
+export const qaItems = sqliteTable(
+  'qa_items',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    updateId: integer('update_id')
+      .notNull()
+      .references(() => updates.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    title: text('title').notNull(),
+    steps: text('steps', { mode: 'json' }).$type<string[]>().notNull(),
+    expected: text('expected').notNull(),
+    source: text('source').$type<QaSource>().notNull(),
+    risk: text('risk').$type<Risk>().notNull(),
+    status: text('status').$type<QaStatus>().notNull().default('pending'),
+    note: text('note').notNull().default(''),
+    ...timestamps,
+  },
+  (table) => [index('qa_items_update').on(table.updateId, table.position)],
 );

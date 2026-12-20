@@ -334,10 +334,11 @@ export class RunManager {
 
   /** Returns the newest run of an update that has a session, for `--resume`. */
   lastSession(updateId: number): string | null {
+    // Only sessions that wrote the code: a spec or QA session does not know the work.
     const row = this.db
       .select({ sessionId: runs.sessionId })
       .from(runs)
-      .where(eq(runs.updateId, updateId))
+      .where(and(eq(runs.updateId, updateId), inArray(runs.kind, ['implement', 'fix'])))
       .orderBy(desc(runs.id))
       .all()
       .find((run) => run.sessionId !== null);

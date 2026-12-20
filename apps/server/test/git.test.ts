@@ -1,44 +1,22 @@
-import { FakeDriver, loadFixture } from '@factory/engine';
-import type {
-  DiffFileContent,
-  GitSummary,
-  Run,
-  RunDetail,
-  Spec,
-  Update,
-  UpdateDiff,
-} from '@factory/shared';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import type { FixtureName } from '@factory/engine';
+import type { DiffFileContent, GitSummary, Run, Update, UpdateDiff } from '@factory/shared';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanupTemp, git, makeApp, makeRepo, tempDir, type TestApp } from './helpers';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  GIT_TIMEOUT_MS,
+  agentCommits,
+  get,
+  inReview as flowInReview,
+  passQa,
+  post,
+  useGitIdentity,
+  waitEnded,
+  type Ctx,
+} from './flow';
+import { cleanupTemp, git, tempDir, type TestApp } from './helpers';
 
-// Commits made by the server use the user's git identity: give the tests one.
-const ENV = {
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@example.com',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_COMMITTER_EMAIL: 'test@example.com',
-  GIT_CONFIG_COUNT: '1',
-  GIT_CONFIG_KEY_0: 'commit.gpgsign',
-  GIT_CONFIG_VALUE_0: 'false',
-};
-const saved: Record<string, string | undefined> = {};
-beforeAll(() => {
-  for (const [k, v] of Object.entries(ENV)) {
-    saved[k] = process.env[k];
-    process.env[k] = v;
-  }
-});
-afterAll(() => {
-  for (const [k, v] of Object.entries(saved)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-});
-
-// These tests run real git (dozens of processes each, slow to spawn on Windows).
-const GIT_TIMEOUT_MS = 30_000;
+useGitIdentity();
 
 let t: TestApp | null = null;
 afterEach(async () => {
@@ -47,91 +25,8 @@ afterEach(async () => {
   cleanupTemp();
 });
 
-interface Ctx {
-  t: TestApp;
-  driver: FakeDriver;
-  repo: string;
-  update: Update;
-  worktree: string;
-}
-
-/** An update whose implement run has ended: in review, with its worktree. */
-async function inReview(
-  fixtures: Parameters<typeof loadFixture>[0][] = ['text-only'],
-): Promise<Ctx> {
-  const queue = [...fixtures];
-  const driver = new FakeDriver(() => ({ lines: loadFixture(queue.shift() ?? 'text-only') }));
-  t = await makeApp(undefined, driver);
-  const root = tempDir();
-  const repo = makeRepo(root, 'shop');
-  writeFileSync(join(repo, 'hours.js'), "export const HOURS = { mon: '8-18' };\n");
-  writeFileSync(
-    join(repo, 'old-name.js'),
-    'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n',
-  );
-  writeFileSync(join(repo, 'gone.txt'), 'bye\n');
-  git(repo, ['add', '.']);
-  git(repo, ['commit', '-q', '-m', 'files']);
-
-  await t.call({ method: 'PATCH', url: '/api/settings', payload: { allowedRoots: [root] } });
-  const projectId = (
-    await t.call({
-      method: 'POST',
-      url: '/api/projects',
-      payload: { name: 'Bakery', keyPrefix: 'BAK' },
-    })
-  ).json<{ id: number }>().id;
-  const repoId = (
-    await t.call({
-      method: 'POST',
-      url: `/api/projects/${projectId}/repos`,
-      payload: { path: repo },
-    })
-  ).json<{ id: number }>().id;
-  const { id } = (
-    await t.call({
-      method: 'POST',
-      url: `/api/projects/${projectId}/updates`,
-      payload: { title: 'Weekend hours', repoId },
-    })
-  ).json<Update>();
-  await t.call({ method: 'POST', url: `/api/updates/${id}/spec/start` });
-  const spec = (await t.call({ method: 'GET', url: `/api/updates/${id}/spec` })).json<Spec>();
-  await t.call({
-    method: 'POST',
-    url: `/api/updates/${id}/spec/approve`,
-    payload: { hash: spec.hash },
-  });
-  const run = (await t.call({ method: 'POST', url: `/api/updates/${id}/run` })).json<Run>();
-  await waitEnded(t, id, run.id);
-  const update = (await t.call({ method: 'GET', url: `/api/updates/${id}` })).json<Update>();
-  expect(update.state).toBe('in_review');
-  return { t, driver, repo, update, worktree: update.worktreePath! };
-}
-
-async function waitEnded(t: TestApp, updateId: number, runId: number): Promise<RunDetail> {
-  for (let i = 0; i < 300; i++) {
-    const d = (
-      await t.call({ method: 'GET', url: `/api/updates/${updateId}/runs/${runId}` })
-    ).json<RunDetail>();
-    if (d.run.endedAt !== null) return d;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('run did not end');
-}
-
-/** What the agent would have done: one commit with an edit, a rename and a deletion. */
-function agentCommits(worktree: string): void {
-  writeFileSync(join(worktree, 'hours.js'), "export const HOURS = { mon: '8-18', sat: '9-14' };\n");
-  renameSync(join(worktree, 'old-name.js'), join(worktree, 'new-name.js'));
-  rmSync(join(worktree, 'gone.txt'));
-  git(worktree, ['add', '--all']);
-  git(worktree, ['commit', '-q', '-m', 'Add Saturday hours']);
-}
-
-const get = async <T>(t: TestApp, url: string) => (await t.call({ method: 'GET', url })).json<T>();
-const post = (t: TestApp, url: string, payload: object = {}) =>
-  t.call({ method: 'POST', url, payload });
+const inReview = (fixtures?: FixtureName[]): Promise<Ctx> =>
+  flowInReview((app) => (t = app), fixtures);
 
 describe('update diff', { timeout: GIT_TIMEOUT_MS }, () => {
   it('lists committed, uncommitted and untracked changes from the merge base', async () => {
@@ -201,7 +96,7 @@ describe('update diff', { timeout: GIT_TIMEOUT_MS }, () => {
 });
 
 describe('commit and review', { timeout: GIT_TIMEOUT_MS }, () => {
-  it('commits the worktree, refuses approval while changes are uncommitted, then approves', async () => {
+  it('commits the worktree, refuses approval while changes are uncommitted, then approves into QA', async () => {
     const { t, update, worktree } = await inReview();
     writeFileSync(join(worktree, 'hours.js'), "export const HOURS = { mon: '8-17' };\n");
 
@@ -220,7 +115,9 @@ describe('commit and review', { timeout: GIT_TIMEOUT_MS }, () => {
 
     const approved = await post(t, `/api/updates/${update.id}/review/approve`);
     expect(approved.statusCode, approved.body).toBe(200);
-    expect(approved.json<Update>().state).toBe('ready_to_merge');
+    expect(approved.json<Update>().state).toBe('qa');
+    const [qaRun] = await get<Run[]>(t, `/api/updates/${update.id}/runs`);
+    await waitEnded(t, update.id, qaRun!.id);
 
     // A commit after approval sends the update back to review.
     writeFileSync(join(worktree, 'hours.js'), "export const HOURS = { mon: '8-16' };\n");
@@ -256,10 +153,9 @@ describe('commit and review', { timeout: GIT_TIMEOUT_MS }, () => {
 
 describe('merge', { timeout: GIT_TIMEOUT_MS }, () => {
   async function ready(): Promise<Ctx> {
-    const ctx = await inReview();
+    const ctx = await inReview(['text-only', 'qa-gen']);
     agentCommits(ctx.worktree);
-    const res = await post(ctx.t, `/api/updates/${ctx.update.id}/review/approve`);
-    expect(res.statusCode, res.body).toBe(200);
+    await passQa(ctx.t, ctx.update.id);
     return ctx;
   }
 
@@ -337,7 +233,7 @@ describe('merge', { timeout: GIT_TIMEOUT_MS }, () => {
 
 describe('push', { timeout: GIT_TIMEOUT_MS }, () => {
   it('pushes the branch and, after the merge, the base branch; never without a remote', async () => {
-    const { t, repo, update, worktree } = await inReview();
+    const { t, repo, update, worktree } = await inReview(['text-only', 'qa-gen']);
     expect((await post(t, `/api/updates/${update.id}/push`, { target: 'branch' })).statusCode).toBe(
       409,
     );
@@ -361,8 +257,8 @@ describe('push', { timeout: GIT_TIMEOUT_MS }, () => {
     expect((await post(t, `/api/updates/${update.id}/push`, { target: 'base' })).statusCode).toBe(
       409,
     );
-    await post(t, `/api/updates/${update.id}/review/approve`);
-    await post(t, `/api/updates/${update.id}/merge`);
+    await passQa(t, update.id);
+    expect((await post(t, `/api/updates/${update.id}/merge`)).statusCode).toBe(200);
     summary = await get<GitSummary>(t, `/api/updates/${update.id}/git`);
     // The merge commit and the branch's commit are new on main.
     expect(summary.baseUnpushed).toHaveLength(2);

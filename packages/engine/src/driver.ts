@@ -28,6 +28,11 @@ export interface StartRunInput {
    * `answerPermission`. Otherwise it is denied automatically.
    */
   askPermissions?: boolean;
+  /**
+   * JSON Schema the final answer must match (`--json-schema`). The CLI checks it and the
+   * turn's result text is the JSON answer.
+   */
+  jsonSchema?: Record<string, unknown>;
 }
 
 export interface PermissionAnswer {

@@ -19,6 +19,7 @@ import {
   commitAll,
   diffFiles,
   fileContent,
+  headTree,
   listCommits,
   countCommits,
   mergeBase,
@@ -33,7 +34,12 @@ import { HttpError, parseInput } from '../http/errors';
 import type { RunManager } from '../runs/run-manager';
 import { audit, getOwner, getSettings } from '../services/owner';
 import { findUpdate, setUpdate, toUpdate } from '../services/updates';
+import { listQa, qaPassed, resetQa } from '../services/qa';
+import { startQaGen } from './qa';
 import { REVIEWABLE } from './runs';
+
+/** States after the code was approved: QA is bound to the approved code. */
+const APPROVED: ReadonlySet<string> = new Set(['qa', 'ready_to_merge']);
 
 const IdParams = z.object({ id: z.coerce.number().int().positive() });
 const FileQuery = z.object({ path: z.string().min(1).max(4096) });
@@ -155,6 +161,10 @@ export async function gitRoutes(
         commits,
         baseCheckout: await baseCheckout(repoPath, base),
         uncommitted: worktreeExists ? (await uncommittedPaths(update.worktreePath!)).size : 0,
+        changedSinceApproval:
+          worktreeExists &&
+          APPROVED.has(update.state) &&
+          (await headTree(update.worktreePath!)) !== update.diffHashQa,
       };
     } catch (error) {
       if (error instanceof HttpError) throw error;
@@ -192,11 +202,17 @@ export async function gitRoutes(
     return toUpdate(row, repo);
   });
 
-  /** in_review → ready_to_merge. In M6 there is no QA step yet (Oscar's call, 2026-12-17). */
+  /**
+   * in_review → qa. QA is bound to the committed code (the tree of HEAD): if it is the code
+   * QA already checked, the results stand; otherwise every check goes back to pending. With
+   * no checklist yet, a `qa_gen` run writes it (design-v0.1 §7). An approved update can be
+   * approved again only when its code changed since, e.g. by a commit made outside the app.
+   */
   app.post('/api/updates/:id/review/approve', async (request): Promise<Update> => {
     const { owner, id, update, repo } = load(request.params);
     refuseWhileRunning(update);
-    if (update.state !== 'in_review' && update.state !== 'agent_done') {
+    const approved = APPROVED.has(update.state);
+    if (!approved && update.state !== 'in_review' && update.state !== 'agent_done') {
       throw new HttpError(
         'conflict',
         `${update.key} is ${update.state}. Only an update in review can be approved.`,
@@ -209,9 +225,26 @@ export async function gitRoutes(
         'The worktree has uncommitted changes. Commit them before approving.',
       );
     }
-    const head = await revParse(worktree, 'HEAD');
-    const row = setUpdate(db, id, { state: 'ready_to_merge' });
-    audit(db, owner.id, 'review.approve', `update:${id}`, { head });
+    const [head, tree] = await Promise.all([revParse(worktree, 'HEAD'), headTree(worktree)]);
+    if (approved && update.diffHashQa === tree) {
+      throw new HttpError('conflict', `The code of ${update.key} is already approved.`);
+    }
+    const items = listQa(db, id);
+    const run = items.length === 0 ? await startQaGen(db, runs, owner.id, { update, repo }) : null;
+    if (update.diffHashQa !== tree) resetQa(db, id);
+    const passed = run === null && update.diffHashQa === tree && qaPassed(items);
+    const row = setUpdate(db, id, {
+      state: passed ? 'ready_to_merge' : 'qa',
+      diffHashQa: tree,
+    });
+    audit(db, owner.id, 'review.approve', `update:${id}`, {
+      head,
+      tree,
+      qaRunId: run?.id ?? null,
+    });
+    if (run !== null) {
+      audit(db, owner.id, 'run.start', `update:${id}`, { runId: run.id, kind: run.kind });
+    }
     return toUpdate(row, repo);
   });
 
@@ -243,12 +276,19 @@ export async function gitRoutes(
     if (update.state !== 'ready_to_merge') {
       throw new HttpError(
         'conflict',
-        `${update.key} is ${update.state}. Approve the code before merging.`,
+        `${update.key} is ${update.state}. Approve the code and pass QA before merging.`,
       );
     }
     const { worktree, branch } = worktreeOf(update);
     if ((await uncommittedPaths(worktree)).size > 0) {
       throw new HttpError('conflict', 'The worktree has uncommitted changes. Commit them first.');
+    }
+    // The merge gate: only the code QA passed is merged (design-v0.1 §13, M7).
+    if ((await headTree(worktree)) !== update.diffHashQa) {
+      throw new HttpError(
+        'conflict',
+        'The code changed after QA passed. Approve it again so QA checks the new code.',
+      );
     }
     let result: { sha: string; checkout: string | null };
     try {

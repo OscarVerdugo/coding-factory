@@ -35,7 +35,7 @@ const STATUS_LETTER: Record<DiffFile['status'], { letter: string; tone: string; 
 };
 
 /** States where the diff and the review actions are shown. */
-const REVIEWABLE = new Set<Update['state']>(['agent_done', 'in_review', 'ready_to_merge']);
+const REVIEWABLE = new Set<Update['state']>(['agent_done', 'in_review', 'qa', 'ready_to_merge']);
 
 const commitLine = (c: { sha: string; subject: string }) => `${c.sha.slice(0, 7)} ${c.subject}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -273,12 +273,21 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
         }
       </section>
 
-      @if ((u.state === 'in_review' || u.state === 'agent_done') && canAct()) {
+      @if (inReview()) {
         <section class="panel review" aria-labelledby="review-title">
           <div class="panel__header">
             <h2 class="panel__title" id="review-title">Review</h2>
           </div>
           <div class="panel__body review__body">
+            @if (git()?.changedSinceApproval) {
+              <p class="callout callout--warn" role="status">
+                <svg lucideCircleAlert aria-hidden="true"></svg>
+                <span
+                  >The code changed since you approved it. Approve it again: every QA check goes
+                  back to pending.</span
+                >
+              </p>
+            }
             <label class="review__label" for="review-comment"
               >What should the agent change? It continues its session with your comment.</label
             >
@@ -318,7 +327,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
       }
 
       @if (git(); as g) {
-        @if (u.state === 'in_review' || u.state === 'ready_to_merge' || u.state === 'agent_done') {
+        @if (canAct()) {
           <section class="panel" aria-labelledby="git-title">
             <div class="panel__header">
               <h2 class="panel__title" id="git-title">Git</h2>
@@ -362,7 +371,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
                   <svg lucideUpload aria-hidden="true"></svg>Push branch
                 </button>
               }
-              @if (u.state === 'ready_to_merge') {
+              @if (u.state === 'ready_to_merge' && !g.changedSinceApproval) {
                 <button
                   ui-button
                   variant="primary"
@@ -378,8 +387,10 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
                 >
                   <svg lucideGitMerge aria-hidden="true"></svg>Merge into {{ g.baseBranch }}
                 </button>
+              } @else if (u.state === 'qa' && !g.changedSinceApproval) {
+                <span class="subtle git__hint">Pass QA to merge.</span>
               } @else {
-                <span class="subtle git__hint">Approve the code to merge.</span>
+                <span class="subtle git__hint">Approve the code and pass QA to merge.</span>
               }
             </div>
           </section>
@@ -620,6 +631,14 @@ export class DiffPanel {
   /** The user can commit and review while no agent works on the update. */
   protected readonly canAct = computed(() => REVIEWABLE.has(this.update().state));
 
+  /** The code waits for approval: in review, or changed after it was approved. */
+  protected readonly inReview = computed(() => {
+    const state = this.update().state;
+    return (
+      state === 'in_review' || state === 'agent_done' || this.git()?.changedSinceApproval === true
+    );
+  });
+
   private loadSeq = 0;
 
   constructor() {
@@ -686,7 +705,7 @@ export class DiffPanel {
   protected async approve(): Promise<void> {
     await this.act('approve', 'Could not approve the code', async () => {
       await this.api.approveCode(this.update().id);
-      this.toast.success('Code approved', 'Ready to merge.');
+      this.toast.success('Code approved', 'Next: the QA checklist.');
     });
   }
 

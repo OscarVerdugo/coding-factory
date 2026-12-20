@@ -97,6 +97,7 @@ export function buildCliArgs(input: StartRunInput, resumeSessionId?: string): st
   if (input.disallowedTools !== undefined && input.disallowedTools.length > 0) {
     args.push('--disallowedTools', ...input.disallowedTools);
   }
+  if (input.jsonSchema !== undefined) args.push('--json-schema', JSON.stringify(input.jsonSchema));
   if (input.appendSystemPrompt !== undefined)
     args.push('--append-system-prompt', input.appendSystemPrompt);
   return args;
