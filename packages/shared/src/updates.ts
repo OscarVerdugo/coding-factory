@@ -34,7 +34,7 @@ export type LinkedRepo = z.infer<typeof LinkedRepo>;
 
 /** Other repos of the same project that one update can touch. */
 export const LINKED_REPOS_MAX = 20;
-const LinkedRepoIds = z.array(z.number().int().positive()).max(LINKED_REPOS_MAX);
+export const LinkedRepoIds = z.array(z.number().int().positive()).max(LINKED_REPOS_MAX);
 
 export const Update = z.object({
   id: z.number().int(),

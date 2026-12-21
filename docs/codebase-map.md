@@ -29,6 +29,6 @@ Where things are, so nobody has to read whole files to find out. Search in the f
 | The other tabs | `W/pages/update/`: `run-panel.ts` + `run-view.ts` (log as data), `diff-panel.ts`, `qa-panel.ts`, `merge-panel.ts`, `metrics-panel.ts`, `repo-select.ts` (repo of a multi-repo update) | `*.spec.ts` beside each |
 | Project page: tabs, Now / Next / Done, repos, folder picker, new-update dialog | `W/pages/project/`: `project.page.ts`, `updates-overview.ts`, `repo-card.ts`; stages and next step in `W/shared/update-state.ts` | `project.page.spec.ts`, `folder-picker.spec.ts`, `new-update-dialog.spec.ts` |
 | Chat tab and Skills tab | `W/pages/project/`: `chat-panel.ts`, `chat-composer.ts`, `skills-panel.ts`, `skill-dialogs.ts` | `chat-panel.spec.ts`, `skills-panel.spec.ts` |
-| Shared UI and styles | `W/ui/`, `W/shared/`, `apps/web/src/styles/`; rules in `apps/web/DESIGN.md` | `W/shared/*.spec.ts` |
+| Shared UI and styles | `W/ui/`, `W/shared/` (`linked-repos.ts`: the repos an update touches, in the dialog, the chat and the update page), `apps/web/src/styles/`; rules in `apps/web/DESIGN.md` | `W/shared/*.spec.ts` |
 
 To add a field that the UI shows: schema in `P`, server service or route, its test in `ST`, then the panel in `W` and its spec.

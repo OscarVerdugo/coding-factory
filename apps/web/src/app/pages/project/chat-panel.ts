@@ -18,6 +18,7 @@ import type { Chat, ChatDetail, ChatTurn, Repo, WsTopicMessage } from '@factory/
 import { LucideCircleAlert, LucidePlus, LucideSquare, LucideTrash2 } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
 import { LiveService } from '../../core/live.service';
+import { LinkedRepos } from '../../shared/linked-repos';
 import { Markdown } from '../../shared/markdown';
 import { RISK_LABEL } from '../../shared/update-state';
 import { UiButton } from '../../ui/button';
@@ -40,6 +41,7 @@ export function withoutUpdates(text: string): string {
   imports: [
     RouterLink,
     ChatComposer,
+    LinkedRepos,
     Markdown,
     UiButton,
     LucideCircleAlert,
@@ -166,6 +168,17 @@ export function withoutUpdates(text: string): string {
                         </div>
                         @if (idea.notes !== '') {
                           <app-markdown class="idea__notes" [source]="idea.notes" />
+                        }
+                        @if (idea.update === null) {
+                          <app-linked-repos
+                            class="idea__repos"
+                            [repos]="repos()"
+                            [mainRepoId]="turnRepoId()"
+                            [selected]="picked(turn, $index)"
+                            (selectedChange)="pick(turn, $index, $event)"
+                            [disabled]="creating() !== null"
+                            [name]="'idea-' + turn.id + '-' + $index + '-repo'"
+                          />
                         }
                       </li>
                     }
@@ -334,6 +347,10 @@ export function withoutUpdates(text: string): string {
       flex: 1 1 14rem;
       font-size: var(--text-sm);
     }
+    .idea__repos {
+      display: block;
+      margin-top: var(--space-2);
+    }
     .idea__notes {
       color: var(--text-muted);
     }
@@ -420,6 +437,10 @@ export class ChatPanel {
   protected readonly draft = signal('');
   protected readonly sending = signal(false);
   protected readonly creating = signal<string | null>(null);
+  /** Repos the user changed on a suggestion, by `turnId-index`. Others keep the agent's. */
+  private readonly picks = signal<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
+  /** The repo of the open conversation: the main repo of what it suggests. */
+  protected readonly turnRepoId = computed(() => this.chat()?.repoId ?? 0);
   protected readonly repoId = signal(0);
   /** The answer being written: only its last message, as the server keeps it. */
   private readonly streaming = signal<{ turnId: number; messageId: string; text: string } | null>(
@@ -540,10 +561,26 @@ export class ChatPanel {
     }
   }
 
+  /** The repos a suggestion will touch besides the chat's: the user's choice, else the agent's. */
+  protected picked(turn: ChatTurn, index: number): ReadonlySet<number> {
+    const chosen = this.picks().get(`${turn.id}-${index}`) ?? turn.proposals[index]!.linkedRepoIds;
+    // A repo removed from the project since the answer cannot be linked: drop it.
+    const here = new Set(this.repos().map((repo) => repo.id));
+    return new Set([...chosen].filter((id) => here.has(id) && id !== this.turnRepoId()));
+  }
+
+  protected pick(turn: ChatTurn, index: number, repoIds: ReadonlySet<number>): void {
+    const next = new Map(this.picks());
+    next.set(`${turn.id}-${index}`, repoIds);
+    this.picks.set(next);
+  }
+
   protected async create(turn: ChatTurn, index: number): Promise<void> {
     this.creating.set(`${turn.id}-${index}`);
     try {
-      const update = await this.api.createFromChat(turn.chatId, turn.id, index);
+      const update = await this.api.createFromChat(turn.chatId, turn.id, index, [
+        ...this.picked(turn, index),
+      ]);
       this.upsert({
         ...turn,
         proposals: turn.proposals.map((p, i) =>

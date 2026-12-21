@@ -20,6 +20,7 @@ import type {
   ApiError,
   AddSkillRequest,
   Chat,
+  CreateFromProposalRequest,
   ChatDetail,
   ChatTurn,
   ProjectSkill,
@@ -142,10 +143,16 @@ export class ApiService {
     return firstValueFrom(this.http.delete<void>(`/api/chats/${id}`));
   }
 
-  /** Creates the update that the agent suggested in a chat. */
-  createFromChat(id: number, turnId: number, index: number): Promise<Update> {
+  /** Creates the update that the agent suggested in a chat, touching these other repos too. */
+  createFromChat(
+    id: number,
+    turnId: number,
+    index: number,
+    linkedRepoIds: readonly number[],
+  ): Promise<Update> {
+    const body: CreateFromProposalRequest = { linkedRepoIds: [...linkedRepoIds] };
     return firstValueFrom(
-      this.http.post<Update>(`/api/chats/${id}/turns/${turnId}/proposals/${index}`, {}),
+      this.http.post<Update>(`/api/chats/${id}/turns/${turnId}/proposals/${index}`, body),
     );
   }
 

@@ -15,7 +15,7 @@ Some projects are one folder with several repos side by side, such as `acme-shop
 
 ## Decision
 - **Adding repos**: `POST /api/projects/:id/repos/scan` adds every git repo directly inside a folder, never deeper, with the folder picker's filter (no hidden folders, `node_modules` or symlinks). Repos already in the project are skipped and reported.
-- **Linked repos**: an update keeps its repo as the main one and lists other repos of the same project in `update_repos`. They can change only while the update is an idea.
+- **Linked repos**: an update keeps its repo as the main one and lists other repos of the same project in `update_repos`. They can change only while the update is an idea: in the new-update dialog, on the update page, or on a chat suggestion before it is created (ADR 0013).
 - **Spec start**: the same branch name is created in every repo, each with its worktree in `<worktreesDir>/<repoId>/<KEY>`. Every repo is checked first; if one worktree fails, the ones already made are removed with their branches.
 - **Runs**: the agent works in the main worktree with `--add-dir` for each linked worktree, and the prompt names them. A run is refused while another run works in any of the update's repos. The setup command of each linked repo runs in its worktree after the main one.
 - **Review**: diff, git summary and push take a `repoId` (the main repo by default). Commit commits every worktree with changes, with one message. The QA hash is the HEAD tree for one repo and the sha256 of the `repoId:tree` lines for several, so a change in any repo sends the update back to approval.
@@ -24,4 +24,5 @@ Some projects are one folder with several repos side by side, such as `acme-shop
 ## Consequences
 - A partial merge cannot be undone by the app: the user merges again, or reverts by hand.
 - Metrics stay per update, not per repo. The QA checklist generated with high risk reads the main repo's file list; the agent reaches the linked repos through `--add-dir`.
+- The CLI loads the skills, commands and agents of every `--add-dir` folder, so the run's profile looks at all its worktrees (ADR 0012).
 - Tests and hooks of a linked repo run only if the agent runs them in that worktree; the main repo's quality gate does not cover them.

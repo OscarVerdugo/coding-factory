@@ -164,6 +164,19 @@ describe('buildCliArgs', () => {
     });
   });
 
+  it('loads the project skills and reaches the linked worktrees in the same run', () => {
+    const args = buildCliArgs({
+      ...input,
+      repoConfigOnly: true,
+      pluginDir: 'C:/data/skills/1',
+      additionalDirs: ['/w/2/CF-1', '/w/3/CF-1'],
+    });
+    expect(args[args.indexOf('--plugin-dir') + 1]).toBe('C:/data/skills/1');
+    expect(args.filter((arg) => arg === '--add-dir')).toHaveLength(2);
+    expect(args[args.indexOf('--add-dir') + 1]).toBe('/w/2/CF-1');
+    expect(args[args.lastIndexOf('--add-dir') + 1]).toBe('/w/3/CF-1');
+  });
+
   it('passes a JSON Schema for the final answer as one argument', () => {
     const schema = { type: 'object', properties: { items: { type: 'array' } } };
     const args = buildCliArgs({ ...input, jsonSchema: schema });

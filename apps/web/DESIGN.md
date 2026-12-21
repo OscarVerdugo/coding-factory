@@ -297,7 +297,7 @@ The page answers "what now". **Now** shows one update: key, title, the stages as
 Ghost small buttons with `role="tab"` inside `.tabs`, seam below; the open one has the active background. Arrow keys move between them. The project page keeps the tab in the URL.
 
 ### Conversation
-One column of 50rem inside a panel with its own scroll. The user's message is a block at the right on the hover background; the agent's answer is plain markdown without a bubble. Tool calls fold under "N steps". Suggested updates are seam-divided rows with their button at the right. Cost closes each answer in subtle mono.
+One column of 50rem inside a panel with its own scroll. The user's message is a block at the right on the hover background; the agent's answer is plain markdown without a bubble. Tool calls fold under "N steps". Suggested updates are seam-divided rows with their button at the right; in a project with more repos, the other repos it touches are checkboxes under the notes (the same picker as the new-update dialog and an idea on the update page). Cost closes each answer in subtle mono.
 
 ### Switch
 `role="switch"`, 36 by 20px, blue when on. Only for settings that apply at once; it never replaces a button that starts work.

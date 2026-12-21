@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EndReason } from './runs';
-import { Risk } from './updates';
+import { LinkedRepoIds, Risk } from './updates';
 
 /** Largest message the user can send in a chat, in characters. */
 export const CHAT_MESSAGE_MAX_LENGTH = 20_000;
@@ -10,6 +10,8 @@ export const ChatProposal = z.object({
   title: z.string(),
   notes: z.string(),
   risk: Risk.nullable(),
+  /** Other repos of the project the agent says it touches, besides the chat's repo (ADR 0011). */
+  linkedRepoIds: z.array(z.number().int()),
   /** The update the user created from it. Null = not created, or deleted since. */
   update: z.object({ id: z.number().int(), key: z.string() }).nullable(),
 });
@@ -68,3 +70,10 @@ export type StartChatRequest = z.infer<typeof StartChatRequest>;
 /** Body of `POST /api/chats/:id/messages`. */
 export const SendChatMessageRequest = z.object({ text: ChatText });
 export type SendChatMessageRequest = z.infer<typeof SendChatMessageRequest>;
+
+/**
+ * Body of `POST /api/chats/:id/turns/:turnId/proposals/:index`. `linkedRepoIds` replaces the
+ * repos the agent suggested; left out, the agent's are used.
+ */
+export const CreateFromProposalRequest = z.object({ linkedRepoIds: LinkedRepoIds.optional() });
+export type CreateFromProposalRequest = z.infer<typeof CreateFromProposalRequest>;

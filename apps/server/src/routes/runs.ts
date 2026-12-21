@@ -135,7 +135,12 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
+        ...sessionProfile(
+          update.worktreePath!,
+          settings,
+          skills.setup(update.projectId, repo.id, scope.linkedRepoIds),
+          scope.additionalDirs,
+        ),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {
@@ -218,7 +223,12 @@ export async function runRoutes(
         appendSystemPrompt: RUN_SYSTEM_PROMPT,
         allowedTools: SPEC_ALLOWED_TOOLS,
         disallowedTools: SPEC_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
+        ...sessionProfile(
+          update.worktreePath!,
+          settings,
+          skills.setup(update.projectId, repo.id, scope.linkedRepoIds),
+          scope.additionalDirs,
+        ),
       },
       onEnd: (reason, { lastText }) => {
         if (reason !== 'done') return null;
@@ -288,7 +298,12 @@ export async function runRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
+        ...sessionProfile(
+          update.worktreePath!,
+          settings,
+          skills.setup(update.projectId, repo.id, scope.linkedRepoIds),
+          scope.additionalDirs,
+        ),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {

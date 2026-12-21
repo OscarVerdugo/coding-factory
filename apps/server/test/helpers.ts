@@ -28,20 +28,37 @@ export function cleanupTemp(): void {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 
+/**
+ * What git says when Windows briefly locks a file it has just written, usually the virus
+ * scanner reading a new object while many tests write repos at once.
+ */
+const TRANSIENT_GIT =
+  /Permission denied|failed to insert into database|failed to write commit object|unable to write file/i;
+const GIT_TRIES = 4;
+
 function git(cwd: string, args: string[]): string {
-  return execFileSync(
-    'git',
-    [
-      '-c',
-      'user.name=Test',
-      '-c',
-      'user.email=test@example.com',
-      '-c',
-      'commit.gpgsign=false',
-      ...args,
-    ],
-    { cwd, encoding: 'utf8' },
-  );
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ],
+        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+    } catch (error) {
+      const stderr = String((error as { stderr?: unknown }).stderr ?? '');
+      if (attempt >= GIT_TRIES || !TRANSIENT_GIT.test(stderr)) throw error;
+      // A short pause lets the lock go; tests run git synchronously, so wait the same way.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * attempt);
+    }
+  }
 }
 
 /** Creates a git repo with one commit on `branch` and returns its path. */

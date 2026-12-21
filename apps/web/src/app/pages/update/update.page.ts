@@ -11,7 +11,7 @@ import {
   signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { Risk, Spec, Update, UpdateState } from '@factory/shared';
+import type { Repo, Risk, Spec, Update, UpdateState } from '@factory/shared';
 import {
   LucideBot,
   LucideCheck,
@@ -33,6 +33,7 @@ import { MetricsPanel } from './metrics-panel';
 import { QaPanel } from './qa-panel';
 import { RunPanel } from './run-panel';
 import { formatCost, isActive, logFrom, pendingPermissions, runItems } from './run-view';
+import { LinkedRepos } from '../../shared/linked-repos';
 import { Markdown } from '../../shared/markdown';
 
 /** States in which the spec can still be edited (design-v0.1 §5). */
@@ -63,6 +64,7 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
   selector: 'app-update-page',
   imports: [
     RouterLink,
+    LinkedRepos,
     DiffPanel,
     MergePanel,
     MetricsPanel,
@@ -388,6 +390,31 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
                   } @else {
                     <p class="muted">No notes. The spec starts from a blank goal.</p>
                   }
+                  @if (reposState() === 'loading') {
+                    <span class="skeleton linked-skeleton" aria-hidden="true"></span>
+                  } @else if (reposState() === 'error') {
+                    <p class="subtle linked-error" role="alert">
+                      Could not load the project's repos, so the linked repos cannot be changed.
+                      <button
+                        ui-button
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        (click)="retryRepos()"
+                      >
+                        Try again
+                      </button>
+                    </p>
+                  }
+                  <app-linked-repos
+                    [repos]="projectRepos()"
+                    [mainRepoId]="u.repoId"
+                    [selected]="linkedIds()"
+                    (selectedChange)="setLinked($event)"
+                    [disabled]="busy() || savingLinked()"
+                    hint="Saved at once. Each repo gets its own branch and worktree when the spec starts."
+                    name="update-linked"
+                  />
                   <div class="start__row">
                     <p class="subtle start__text">
                       Creates a branch from <span class="mono">{{ u.baseBranch }}</span> in its own
@@ -396,7 +423,12 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
                       reading the repo, without changing anything.
                     </p>
                     <span class="start__actions">
-                      <button ui-button type="button" [disabled]="busy()" (click)="startSpec()">
+                      <button
+                        ui-button
+                        type="button"
+                        [disabled]="busy() || savingLinked()"
+                        (click)="startSpec()"
+                      >
                         <svg lucideFileText aria-hidden="true"></svg>Write it myself
                       </button>
                       <button
@@ -404,6 +436,7 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
                         variant="primary"
                         type="button"
                         [loading]="busy()"
+                        [disabled]="savingLinked()"
                         (click)="draftWithAgent()"
                       >
                         <svg lucideBot aria-hidden="true"></svg>Draft with agent
@@ -639,6 +672,17 @@ type Tab = 'spec' | 'run' | 'diff' | 'qa' | 'merge' | 'metrics';
       display: grid;
       gap: var(--space-4);
     }
+    .linked-skeleton {
+      display: block;
+      width: 16rem;
+      height: var(--space-4);
+    }
+    .linked-error {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      margin: 0;
+    }
     .notes {
       max-width: 72ch;
       white-space: pre-wrap;
@@ -765,6 +809,13 @@ export class UpdatePage {
     return u ? (this.store.projects()?.find((p) => p.id === u.projectId) ?? null) : null;
   });
   protected readonly loadError = signal<string | null>(null);
+  /** The project's repos, to choose the linked ones while the update is an idea. */
+  protected readonly projectRepos = signal<readonly Repo[]>([]);
+  protected readonly linkedIds = computed<ReadonlySet<number>>(
+    () => new Set(this.update()?.linkedRepos.map((repo) => repo.repoId) ?? []),
+  );
+  protected readonly savingLinked = signal(false);
+  protected readonly reposState = signal<'idle' | 'loading' | 'error'>('idle');
   protected readonly spec = signal<Spec | null>(null);
   protected readonly specError = signal<string | null>(null);
   /** Editor content; differs from `spec().content` while there are unsaved changes. */
@@ -829,6 +880,8 @@ export class UpdatePage {
       untracked(() => {
         this.update.set(null);
         this.loadError.set(null);
+        this.projectRepos.set([]);
+        this.reposState.set('idle');
         this.spec.set(null);
         this.specError.set(null);
         this.draft.set('');
@@ -1091,12 +1144,51 @@ export class UpdatePage {
     try {
       const u = await this.api.getUpdate(this.id());
       this.update.set(u);
+      if (u.state === 'idea') void this.loadProjectRepos(u.projectId);
       await this.loadRunState(u.id);
       this.tab.set(this.firstTab(u.state));
       this.loadError.set(null);
       if (this.specOnDisk(u)) await this.loadSpec();
     } catch (error) {
       this.loadError.set(errorMessage(error));
+    }
+  }
+
+  /** Without them the choice is hidden and the update keeps the repos it has. */
+  private async loadProjectRepos(projectId: number): Promise<void> {
+    this.reposState.set('loading');
+    try {
+      const project = await this.api.getProject(projectId);
+      if (this.update()?.projectId !== projectId) return;
+      this.projectRepos.set(project.repos);
+      this.reposState.set('idle');
+    } catch {
+      if (this.update()?.projectId !== projectId) return;
+      this.projectRepos.set([]);
+      this.reposState.set('error');
+    }
+  }
+
+  protected retryRepos(): void {
+    const u = this.update();
+    if (u) void this.loadProjectRepos(u.projectId);
+  }
+
+  /** Saves at once, like the risk: only while the update is an idea. */
+  protected async setLinked(repoIds: ReadonlySet<number>): Promise<void> {
+    const u = this.update();
+    if (!u || this.savingLinked()) return;
+    this.savingLinked.set(true);
+    try {
+      this.update.set(await this.api.patchUpdate(u.id, { linkedRepoIds: [...repoIds] }));
+      const names = this.projectRepos()
+        .filter((repo) => repoIds.has(repo.id))
+        .map((repo) => repo.name);
+      this.toast.success('Repos saved', names.length > 0 ? names.join(', ') : 'Only ' + u.repoName);
+    } catch (error) {
+      this.toast.error('Could not change the repos', errorMessage(error));
+    } finally {
+      this.savingLinked.set(false);
     }
   }
 

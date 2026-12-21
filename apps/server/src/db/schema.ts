@@ -235,9 +235,20 @@ export const chatTurns = sqliteTable(
     prompt: text('prompt').notNull(),
     answer: text('answer'),
     steps: text('steps', { mode: 'json' }).$type<ChatStep[]>().notNull().default([]),
-    /** Suggested updates. `updateId`: the one the user created from it. */
+    /**
+     * Suggested updates. `linkedRepoIds`: the other repos the agent named (missing in turns
+     * older than that). `updateId`: the one the user created from it.
+     */
     proposals: text('proposals', { mode: 'json' })
-      .$type<{ title: string; notes: string; risk: Risk | null; updateId: number | null }[]>()
+      .$type<
+        {
+          title: string;
+          notes: string;
+          risk: Risk | null;
+          linkedRepoIds?: number[];
+          updateId: number | null;
+        }[]
+      >()
       .notNull()
       .default([]),
     status: text('status').$type<ChatTurn['status']>().notNull().default('running'),
