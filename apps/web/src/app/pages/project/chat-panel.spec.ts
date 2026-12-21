@@ -23,7 +23,15 @@ const TURN: ChatTurn = {
   prompt: 'What next?',
   answer: 'Start with the **hours**.',
   steps: [{ tool: 'Read', summary: 'README.md' }],
-  proposals: [{ title: 'Show hours', notes: 'On the home page.', risk: 'high', update: null }],
+  proposals: [
+    {
+      title: 'Show hours',
+      notes: 'On the home page.',
+      risk: 'high',
+      linkedRepoIds: [],
+      update: null,
+    },
+  ],
   status: 'done',
   endMessage: null,
   model: 'opus',
@@ -125,12 +133,51 @@ describe('ChatPanel', () => {
     button('Create update').click();
     const request = await nextRequest(http, '/api/chats/7/turns/1/proposals/0');
     expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ linkedRepoIds: [] });
+    expect(el().querySelector('app-linked-repos fieldset')).toBeNull();
     request.flush({ id: 21, key: 'BAK-4', title: 'Show hours' });
     await until(() =>
       expect(el().querySelector('.idea a')?.getAttribute('href')).toBe('/updates/21'),
     );
     expect(text()).toContain('Open BAK-4');
     expect(created).toBe(1);
+  });
+
+  it("checks the agent's repos on a suggestion and sends the user's choice", async () => {
+    const api = { ...REPO, id: 12, name: 'api' };
+    const admin = { ...REPO, id: 13, name: 'admin' };
+    fixture.componentRef.setInput('repos', [REPO, api, admin]);
+    const idea = { ...TURN.proposals[0]!, linkedRepoIds: [12] };
+    await show({ ...CHAT, turns: [{ ...TURN, proposals: [idea] }] });
+    const boxes = () =>
+      [...el().querySelectorAll<HTMLLabelElement>('.idea .linked__option')].map((label) => ({
+        name: label.textContent?.trim(),
+        checked: label.querySelector('input')!.checked,
+      }));
+    // The chat's own repo is the main repo: it is not offered.
+    expect(boxes()).toEqual([
+      { name: 'api', checked: true },
+      { name: 'admin', checked: false },
+    ]);
+    const adminBox = el().querySelectorAll<HTMLInputElement>('.idea .linked__option input')[1]!;
+    adminBox.click();
+    fixture.detectChanges();
+    button('Create update').click();
+    const request = await nextRequest(http, '/api/chats/7/turns/1/proposals/0');
+    expect(request.request.body).toEqual({ linkedRepoIds: [12, 13] });
+    request.flush({ id: 21, key: 'BAK-4', title: 'Show hours' });
+    await until(() => expect(text()).toContain('Open BAK-4'));
+    expect(el().querySelector('.idea .linked__option')).toBeNull();
+  });
+
+  it('leaves out a suggested repo that is no longer in the project', async () => {
+    const api = { ...REPO, id: 12, name: 'api' };
+    fixture.componentRef.setInput('repos', [REPO, api]);
+    const idea = { ...TURN.proposals[0]!, linkedRepoIds: [12, 99] };
+    await show({ ...CHAT, turns: [{ ...TURN, proposals: [idea] }] });
+    button('Create update').click();
+    const request = await nextRequest(http, '/api/chats/7/turns/1/proposals/0');
+    expect(request.request.body).toEqual({ linkedRepoIds: [12] });
   });
 
   it('starts a conversation and follows the answer live', async () => {

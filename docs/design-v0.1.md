@@ -22,11 +22,11 @@ Done for v0.1 means:
 |---|---|
 | **Project** | A group of repos that belong together (e.g. API + web app) |
 | **Repo** | A local git repository registered in a project, inside an allowed root folder |
-| **Update** | One unit of work: an idea, its spec, its branch, its runs, its QA, its merge. Key like `VBA-12` (project prefix + number) |
+| **Update** | One unit of work: an idea, its spec, its branch, its runs, its QA, its merge. Key like `VBA-12` (project prefix + number). It has a main repo, where its spec and session live, and can link other repos of the project that it changes too (ADR 0011) |
 | **Spec** | Markdown in the repo at `specs/<KEY>.md`: goal, acceptance criteria, out of scope, risk. Versioned with the code |
 | **Run** | One agent session working on an update (implement, fix after review, etc.). An update can have several runs |
 | **Run event** | A normalized event from the driver: message, tool call, tool result, permission request, cost, end |
-| **Chat** | A read-only conversation with the agent about a repo. It can suggest updates; the user creates them |
+| **Chat** | A read-only conversation with the agent about a repo. It can suggest updates, each with the other repos it touches; the user checks the repos and creates them |
 | **Skill** | Instructions the agent loads only when the task needs them. From the repo, or added to the project in the app |
 | **QA item** | One manual check for the author, generated from spec + diff, ticked in the UI |
 
@@ -132,10 +132,11 @@ claude -p
   --strict-mcp-config --setting-sources project,local   (only the repo's configuration, ADR 0010)
   [--disable-slash-commands]                      (when there are no active skills or commands)
   [--plugin-dir <folder>]                         (the project's active skills, ADR 0012)
-  [--settings <json>]                             (no bundled skills; the repo's skills that are switched off)
+  [--settings <json>]                             (no bundled skills; the run's repo skills that are switched off)
   --tools <name>,<name>,...
   --allowedTools <rule> <rule> ...                (one argv element per rule)
   --disallowedTools <rule> <rule> ...
+  [--add-dir <worktree>] ...                      (one per linked repo of the update, ADR 0011)
   [--resume <sessionId>] [--model <id>] [--max-budget-usd <n>]
   [--append-system-prompt <text>]
 ```
@@ -148,6 +149,7 @@ Tool rules (`apps/server/src/runs/permissions.ts`, Oscar's call 2026-12-17) let 
 - Not `--bare`: bare mode skips the user's login and the repo's hooks.
 - What a run loads is in `apps/server/src/runs/profile.ts` ([ADR 0010](decisions/0010-one-lean-session-per-update.md)). The `spec`, `implement` and `fix` runs of an update share one session, so their mode, tools, model and system prompt must be equal: a difference loses the prompt cache.
 - `--input-format stream-json` keeps the process open, so the user can send messages to a running agent. Interrupt is a `control_request` with subtype `interrupt` on stdin.
+- A multi-repo update (ADR 0011) runs in the main repo's worktree; each linked repo's worktree is added with `--add-dir`. The CLI loads the `.claude/skills`, `.claude/commands` and `.claude/agents` of those folders too, so the profile looks at every worktree of the run, and the skills switched off in any of its repos are off (the CLI switches skills off by name).
 - The process runs with `cwd` = the worktree. Its environment is the server's, minus `FACTORY_*` and Claude Code's parent-session markers (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`).
 - **Contract check.** These flags were checked against `claude --help` of Claude Code 2.1.351 on 2026-12-17 (`TESTED_CLAUDE_VERSION` in `packages/engine`). At startup the server runs `claude --version` and warns if the version differs from the tested one. The event mapping is tested against stream-json recorded from that version in `packages/engine/fixtures/cli-2.1.351/` (text only, tools with a denied command, budget, interrupt, resume with a steer message, tool rules, spec draft in plan mode, and the permission bridge: allow, deny, interrupt while a request waits). The `FakeDriver` runs the real driver over a fake process that replays them.
 
@@ -200,12 +202,12 @@ All through the `git` CLI with `execFile`, inside allowed roots.
 | Operation | Who | Notes |
 |---|---|---|
 | status, branches, log, diff (`base...branch`) | App | Polled when a repo view is open, and after each run event that touched files |
-| create branch + worktree | App | On Run; worktrees under `<appData>/worktrees/<repoId>/<KEY>` |
+| create branch + worktree | App | When the spec starts, in the main repo and in every linked repo, or in none; worktrees under `<appData>/worktrees/<repoId>/<KEY>` |
 | commit | Agent or user | User commits show a diff summary first |
 | push branch | User | Confirmation shows remote, branch, commits |
 | diff | App | Merge base with the base branch to the worktree, committed or not, untracked files included; per file, both sides for the merge view (binary files and files over 1 MB are not sent). Only paths of the diff can be read |
 | push branch / push base | User | `git push --set-upstream <remote> refs/heads/<b>:refs/heads/<b>`, never forced. The remote is `origin`, else the first one. The base branch only after the merge |
-| merge into base | User | Disabled until `ready_to_merge`; ADR 0007. Conflicts: nothing changes, the files are listed |
+| merge into base | User | Disabled until `ready_to_merge`; ADR 0007. Every repo of the update is checked before any is merged (ADR 0011). Conflicts: nothing changes, the files are listed |
 | discard update | User | Removes worktree, keeps branch |
 
 Never: force push, branch deletion of unmerged work, `reset --hard` on user branches.
@@ -230,13 +232,14 @@ All owned tables have `user_id` (ADR 0001). Timestamps omitted below.
 | `settings` | user_id, allowed_roots (json), default_model, worktrees_dir, auto_permissions |
 | `projects` | id, user_id, name, key_prefix (unique per user), next_number |
 | `repos` | id, project_id, path, base_branch, name, setup_command (null = none) |
-| `updates` | id, project_id, repo_id, key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
+| `updates` | id, project_id, repo_id (the main repo), key, title, state, risk, branch, worktree_path, spec_path, spec_hash_approved, diff_hash_qa |
+| `update_repos` | id, update_id, repo_id, branch, worktree_path (the linked repos of an update, ADR 0011) |
 | `runs` | id, update_id, kind (`spec`, `implement`, `fix`, `qa_gen`), session_id, model, status, cost_usd_estimate, duration_ms, num_turns, claude_version |
 | `run_events` | id, run_id, seq, type, payload (json), raw (json) |
 | `permission_grants` | id, update_id, rule (exact allow rule from "always for this update"; decisions themselves are run events and `audit_log` entries) |
 | `qa_items` | id, update_id, title, steps (json), expected, source, risk, status, note |
 | `chats` | id, project_id, repo_id, title, session_id |
-| `chat_turns` | id, chat_id, prompt, answer, steps (json), proposals (json, with the created update), status, model, cost_usd_estimate, new tokens |
+| `chat_turns` | id, chat_id, prompt, answer, steps (json), proposals (json, with the linked repos the agent named and the created update), status, model, cost_usd_estimate, new tokens |
 | `audit_log` | id, user_id, actor (`user` or run id), action, target, details (json) |
 
 The skills added to a project are files in the data folder (`skills/`), not rows.
@@ -245,12 +248,12 @@ Metrics for v0.3 come from these tables; nothing extra is needed to start measur
 
 ## 9. Screens
 
-1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added.
+1. **Projects:** list, create project (name, key prefix suggested from the name, fixed after creation), add repos through a folder browser served by the server and limited to the allowed roots; git repos are marked and only a repo's top folder can be added. "Add all" adds every git repo directly inside a folder.
 2. **Project:** three tabs. Oscar works on one update at a time, so the page answers "what now", not "what is in each state" (2026-12-20).
    - **Updates:** Now (the update in progress, its stage and one button for the next step), Next (other open ones and ideas), Done (the last 5 merged with cost and date, the rest on demand, discarded behind a toggle), a box to ask the agent, the repos in one line each (details and setup command on demand) and the danger zone.
-   - **Chat:** conversations with the agent, live, with the files it read, the cost of each message and cards to create the updates it suggests.
+   - **Chat:** conversations with the agent, live, with the files it read, the cost of each message and cards to create the updates it suggests. In a project with more repos, each card has the other repos checked that the agent says the update touches; the user changes them before creating it.
    - **Skills:** the project's skills with a switch, New skill, and a search with suggestions for what the project uses. `+` opens the skill to read it before adding it.
-3. **Update:** a header (key, title, state, risk, branch, cost so far) and tabs:
+3. **Update:** a header (key, title, state, risk, branch, linked repos, cost so far) and tabs. While the update is an idea, its linked repos can be changed:
    - **Spec:** markdown editor and preview, "Draft with agent", the agent's questions and a box to answer them, Approve.
    - **Run:** what each run was for (spec draft, implementation, fix, QA checklist) and the next step, the setup command with its live output, live event stream with tool cards, cost counter, message box to steer, Interrupt, Stop, permission prompts.
    - **Diff:** files changed, unified or split diff (CodeMirror 6, ADR 0005), commit box, review (Request changes / Approve code). Gone after the merge, with the worktree.
@@ -267,12 +270,13 @@ REST under `/api`, JSON validated with Zod from `packages/shared`:
 GET/POST        /projects
 GET/PATCH/DELETE /projects/:id          (DELETE unregisters; files on disk untouched)
 POST            /projects/:id/repos
+POST            /projects/:id/repos/scan { path }   (adds every git repo directly inside the folder)
 PATCH/DELETE    /repos/:id              (PATCH { setupCommand: string|null }; DELETE unregisters, files on disk untouched)
 GET             /repos/:id/status
 GET             /fs/list?path=          (folder picker, limited to allowed roots)
 GET             /system/claude          (CLI version and login state, no account details)
-GET/POST        /projects/:id/updates
-GET/PATCH       /updates/:id
+GET/POST        /projects/:id/updates   (POST { title, repoId, notes?, linkedRepoIds? })
+GET/PATCH       /updates/:id            (PATCH { title, notes, risk, linkedRepoIds }; linkedRepoIds only while an idea)
 POST            /updates/:id/spec/start | /spec/draft | /spec/approve
 GET/PUT         /updates/:id/spec
 POST            /updates/:id/run
@@ -294,7 +298,7 @@ GET             /updates/:id/metrics   (time, runs by kind and QA; a missing fig
 GET/POST        /projects/:id/chats   ({ repoId, text } starts one)
 GET/DELETE      /chats/:id
 POST            /chats/:id/messages { text } | /chats/:id/stop
-POST            /chats/:id/turns/:turnId/proposals/:index   (creates the suggested update)
+POST            /chats/:id/turns/:turnId/proposals/:index   { linkedRepoIds? }   (creates the suggested update; without linkedRepoIds, the agent's)
 GET             /projects/:id/skills | /projects/:id/skills/candidates   (stack and what can be added)
 POST            /projects/:id/skills/add { id, hash }   (the hash of what the user read)
 GET/PUT/PATCH/DELETE /projects/:id/skills/:name   (read, write one's own with { create }, switch { enabled, repoId }, remove)

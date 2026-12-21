@@ -166,7 +166,12 @@ export async function startQaGen(
       allowedTools: QA_ALLOWED_TOOLS,
       disallowedTools: QA_DISALLOWED_TOOLS,
       jsonSchema: QA_JSON_SCHEMA,
-      ...readOnlyProfile(worktree, settings, skills.setup(update.projectId, repo.id)),
+      ...readOnlyProfile(
+        worktree,
+        settings,
+        skills.setup(update.projectId, repo.id, scope.linkedRepoIds),
+        scope.additionalDirs,
+      ),
     },
     onEnd: (reason, { lastText }) => {
       // However the run ends, clients reload the update: the checklist is no longer generating.
@@ -385,7 +390,12 @@ export async function qaRoutes(
         allowedTools: [...RUN_ALLOWED_TOOLS, ...runs.grants(id)],
         askPermissions: true,
         disallowedTools: RUN_DISALLOWED_TOOLS,
-        ...sessionProfile(update.worktreePath!, settings, skills.setup(update.projectId, repo.id)),
+        ...sessionProfile(
+          update.worktreePath!,
+          settings,
+          skills.setup(update.projectId, repo.id, scope.linkedRepoIds),
+          scope.additionalDirs,
+        ),
       },
       onEnd: (reason) => {
         if (reason === 'done' && !separateQa(update)) {

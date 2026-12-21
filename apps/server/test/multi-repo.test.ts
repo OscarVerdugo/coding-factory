@@ -8,6 +8,7 @@ import type {
   Spec,
   Update,
   UpdateDiff,
+  UpdateListItem,
 } from '@factory/shared';
 import { eq } from 'drizzle-orm';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -265,6 +266,27 @@ describe('linked repos of an update', () => {
       await post(s.t, `/api/updates/${update.id}/spec/start`);
       const late = await patch([]);
       expect(late.statusCode).toBe(409);
+    },
+    GIT_TIMEOUT_MS,
+  );
+
+  it(
+    'uses no number for an update it refuses, and lists the linked repos with the project',
+    async () => {
+      const s = await shop();
+      const refused = await post(s.t, `/api/projects/${s.projectId}/updates`, {
+        title: 'x',
+        repoId: s.web.id,
+        linkedRepoIds: [s.web.id],
+      });
+      expect(refused.statusCode).toBe(400);
+      const update = await createUpdate(s);
+      expect(update.key).toBe('ACME-1');
+
+      const list = await get<UpdateListItem[]>(s.t, `/api/projects/${s.projectId}/updates`);
+      expect(list.map((u) => [u.key, u.linkedRepos.map((r) => r.name)])).toEqual([
+        ['ACME-1', ['api']],
+      ]);
     },
     GIT_TIMEOUT_MS,
   );

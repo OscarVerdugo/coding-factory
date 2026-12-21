@@ -27,7 +27,10 @@ export const OWN_SOURCE = 'Written for this project';
 export interface SkillSetup {
   /** Folder for `--plugin-dir`. Null when no skill of the app is on. */
   pluginDir: string | null;
-  /** Skills of the repo that the user switched off. */
+  /**
+   * Skills of the run's repos that the user switched off. The CLI switches skills off by
+   * name, so one switched off in a linked repo is off in every repo of the run.
+   */
   repoSkillsOff: string[];
 }
 
@@ -46,12 +49,14 @@ interface State {
 export class SkillStore {
   constructor(private readonly root: string) {}
 
-  /** What to load in a run of `repoId`. */
-  setup(projectId: number, repoId: number): SkillSetup {
+  /** What to load in a run of `repoId`, with the linked repos of a multi-repo update. */
+  setup(projectId: number, repoId: number, linkedRepoIds: readonly number[] = []): SkillSetup {
     const on = this.names(projectId, 'skills').length > 0;
+    const { repoOff } = this.state(projectId);
+    const off = [repoId, ...linkedRepoIds].flatMap((id) => repoOff[String(id)] ?? []);
     return {
       pluginDir: on ? this.dir(projectId) : null,
-      repoSkillsOff: this.state(projectId).repoOff[String(repoId)] ?? [],
+      repoSkillsOff: [...new Set(off)],
     };
   }
 

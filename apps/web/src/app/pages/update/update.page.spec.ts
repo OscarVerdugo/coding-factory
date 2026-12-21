@@ -597,6 +597,134 @@ describe('UpdatePage', () => {
     fixture.destroy();
   });
 
+  it('changes the linked repos of an idea at once, without its main repo', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    const repo = (id: number, name: string) => ({
+      id,
+      projectId: 3,
+      name,
+      path: `C:\\projects\\${name}`,
+      baseBranch: 'main',
+      setupCommand: null,
+      createdAt: BASE.createdAt,
+    });
+    (await nextRequest(http, '/api/projects/3')).flush({
+      id: 3,
+      name: 'Bakery',
+      keyPrefix: 'VBA',
+      createdAt: BASE.createdAt,
+      repos: [repo(11, 'api'), repo(12, 'web'), repo(13, 'admin')],
+    });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const options = () => [...el.querySelectorAll<HTMLLabelElement>('.start .linked__option')];
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(options().map((o) => o.textContent?.trim())).toEqual(['web', 'admin']);
+    });
+    options()[0]!.querySelector('input')!.click();
+
+    const patch = await nextRequest(http, '/api/updates/5');
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({ linkedRepoIds: [12] });
+    patch.flush({
+      ...BASE,
+      linkedRepos: [
+        { repoId: 12, name: 'web', baseBranch: 'main', branch: null, worktreePath: null },
+      ],
+    } satisfies Update);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(
+        [...el.querySelectorAll('.facts__linked .chip')].map((c) => c.textContent?.trim()),
+      ).toEqual(['web']);
+    });
+    expect(options()[0]!.querySelector('input')!.checked).toBe(true);
+    fixture.destroy();
+  });
+
+  it('unchecks the repo again when saving it fails', async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    const repo = (id: number, name: string) => ({
+      id,
+      projectId: 3,
+      name,
+      path: `C:\\projects\\${name}`,
+      baseBranch: 'main',
+      setupCommand: null,
+      createdAt: BASE.createdAt,
+    });
+    (await nextRequest(http, '/api/projects/3')).flush({
+      id: 3,
+      name: 'Bakery',
+      keyPrefix: 'VBA',
+      createdAt: BASE.createdAt,
+      repos: [repo(11, 'api'), repo(12, 'web')],
+    });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+
+    const el = fixture.nativeElement as HTMLElement;
+    const box = () => el.querySelector<HTMLInputElement>('.start .linked__option input')!;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(box()).not.toBeNull();
+    });
+    box().click();
+    const patch = await nextRequest(http, '/api/updates/5');
+    patch.flush(
+      { code: 'conflict', message: 'Only while the update is an idea' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(box().disabled).toBe(false);
+    });
+    expect(box().checked).toBe(false);
+    fixture.destroy();
+  });
+
+  it("says when the project's repos cannot be loaded, and tries again", async () => {
+    const fixture = TestBed.createComponent(UpdatePage);
+    fixture.componentRef.setInput('id', 5);
+    fixture.detectChanges();
+    (await nextRequest(http, '/api/updates/5')).flush(BASE);
+    (await nextRequest(http, '/api/projects/3')).flush(null, {
+      status: 500,
+      statusText: 'Server Error',
+    });
+    (await nextRequest(http, '/api/updates/5/runs')).flush([]);
+    const el = fixture.nativeElement as HTMLElement;
+    const retry = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const found = [...el.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Try again'),
+      );
+      if (!found) throw new Error('no Try again button');
+      return found;
+    });
+    expect(text(el)).toContain("Could not load the project's repos");
+    retry.click();
+    (await nextRequest(http, '/api/projects/3')).flush({
+      id: 3,
+      name: 'Bakery',
+      keyPrefix: 'VBA',
+      createdAt: BASE.createdAt,
+      repos: [],
+    });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(text(el)).not.toContain("Could not load the project's repos");
+    });
+    fixture.destroy();
+  });
+
   it('shows no linked repos for a single-repo update', async () => {
     const fixture = TestBed.createComponent(UpdatePage);
     fixture.componentRef.setInput('id', 5);

@@ -17,30 +17,33 @@ type Profile = Pick<
 /**
  * What a run loads at the start (ADR 0010): the repo's own configuration and the tools the
  * work needs. Skills and subagents cost tokens in every run, so they are there only when
- * the repo or the project has some switched on (ADR 0012).
+ * the repo or the project has some switched on (ADR 0012). `linkedDirs` are the worktrees
+ * of the linked repos (ADR 0011): the CLI loads their skills, commands and agents too.
  */
 function profile(
   cwd: string,
   settings: { defaultModel: string | null },
   skills: SkillSetup,
   tools: readonly string[],
+  linkedDirs: readonly string[],
 ): Profile {
-  const own = (name: string) => join(cwd, '.claude', name);
+  const dirs = [cwd, ...linkedDirs];
+  const anyHas = (name: string) => dirs.some((dir) => existsSync(join(dir, '.claude', name)));
   const withSkills =
     skills.pluginDir !== null ||
-    existsSync(own('commands')) ||
-    skillFolders(own('skills')).some((name) => !skills.repoSkillsOff.includes(name));
+    anyHas('commands') ||
+    dirs.some((dir) =>
+      skillFolders(join(dir, '.claude', 'skills')).some(
+        (name) => !skills.repoSkillsOff.includes(name),
+      ),
+    );
   return {
     model: settings.defaultModel ?? DEFAULT_MODEL,
     repoConfigOnly: true,
     disableSkills: !withSkills,
     ...(withSkills && skills.repoSkillsOff.length > 0 ? { skillsOff: skills.repoSkillsOff } : {}),
     ...(skills.pluginDir !== null ? { pluginDir: skills.pluginDir } : {}),
-    tools: [
-      ...tools,
-      ...(existsSync(own('agents')) ? ['Agent'] : []),
-      ...(withSkills ? ['Skill'] : []),
-    ],
+    tools: [...tools, ...(anyHas('agents') ? ['Agent'] : []), ...(withSkills ? ['Skill'] : [])],
   };
 }
 
@@ -49,7 +52,9 @@ export const sessionProfile = (
   cwd: string,
   settings: { defaultModel: string | null },
   skills: SkillSetup,
-): Profile => profile(cwd, settings, skills, ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write']);
+  linkedDirs: readonly string[] = [],
+): Profile =>
+  profile(cwd, settings, skills, ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write'], linkedDirs);
 
 /** For a chat: only tools that read, because it works in the user's main checkout (ADR 0013). */
 export function chatProfile(
@@ -57,7 +62,7 @@ export function chatProfile(
   settings: { defaultModel: string | null },
   skills: SkillSetup,
 ): Profile {
-  const base = profile(cwd, settings, skills, ['Read', 'Grep', 'Glob']);
+  const base = profile(cwd, settings, skills, ['Read', 'Grep', 'Glob'], []);
   return { ...base, tools: (base.tools ?? []).filter((tool) => tool !== 'Agent') };
 }
 
@@ -66,4 +71,5 @@ export const readOnlyProfile = (
   cwd: string,
   settings: { defaultModel: string | null },
   skills: SkillSetup,
-): Profile => profile(cwd, settings, skills, ['Read', 'Grep', 'Glob', 'Bash']);
+  linkedDirs: readonly string[] = [],
+): Profile => profile(cwd, settings, skills, ['Read', 'Grep', 'Glob', 'Bash'], linkedDirs);

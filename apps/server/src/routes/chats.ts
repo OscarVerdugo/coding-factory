@@ -1,4 +1,5 @@
 import {
+  CreateFromProposalRequest,
   SendChatMessageRequest,
   StartChatRequest,
   type Chat,
@@ -10,7 +11,13 @@ import { and, asc, desc, eq, gte, inArray, notInArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { ChatManager, ChatRow } from '../chats/chat-manager';
-import { CHAT_SYSTEM_PROMPT, chatHistory, chatPrompt, type UpdateFact } from '../chats/prompts';
+import {
+  CHAT_SYSTEM_PROMPT,
+  chatHistory,
+  chatPrompt,
+  type RepoFact,
+  type UpdateFact,
+} from '../chats/prompts';
 import type { Db } from '../db';
 import { chatTurns, chats, projects, repos, updates } from '../db/schema';
 import { resolveInsideRoots } from '../fs/paths';
@@ -121,6 +128,31 @@ export async function chatRoutes(
     return [...finished.reverse(), ...open];
   }
 
+  /** The repos of the chat's project, so the agent can say which ones an update touches. */
+  function repoFacts(chat: ChatRow): RepoFact[] {
+    return db
+      .select({ id: repos.id, name: repos.name })
+      .from(repos)
+      .where(eq(repos.projectId, chat.projectId))
+      .orderBy(asc(repos.id))
+      .all()
+      .map((r) => ({ name: r.name, current: r.id === chat.repoId }));
+  }
+
+  /**
+   * A repo was added since the last message: the agent is told the list again. Repo times are
+   * in seconds, so one added in the same second counts too: better told twice than missed.
+   */
+  function reposChangedSince(chat: ChatRow, since: Date): boolean {
+    return (
+      db
+        .select({ id: repos.id })
+        .from(repos)
+        .where(and(eq(repos.projectId, chat.projectId), gte(repos.createdAt, since)))
+        .get() !== undefined
+    );
+  }
+
   function send(userId: number, chat: ChatRow, repo: RepoRow, text: string): ChatTurn {
     const settings = getSettings(db, userId);
     // Roots can change after a repo was added: check again before an agent reads it.
@@ -138,7 +170,12 @@ export async function chatRoutes(
       prompt: [
         // A chat that lost its session starts another one, which has to know what was said.
         ...(chat.sessionId === null ? [chatHistory(manager.turns(chat.id))] : []),
-        chatPrompt(text, updateFacts(chat.projectId, since), since === null),
+        chatPrompt(
+          text,
+          updateFacts(chat.projectId, since),
+          since === null,
+          since === null || reposChangedSince(chat, since) ? repoFacts(chat) : [],
+        ),
       ]
         .filter((part) => part !== '')
         .join('\n\n'),
@@ -230,10 +267,14 @@ export async function chatRoutes(
     return reply.code(204).send();
   });
 
-  /** Creates the update the agent suggested, once. */
+  /**
+   * Creates the update the agent suggested, once, with the repos the user chose. Without a
+   * choice, the agent's repos that are still in the project.
+   */
   app.post('/api/chats/:id/turns/:turnId/proposals/:index', async (request, reply) => {
     const owner = getOwner(db);
     const { id, turnId, index } = parseInput(ProposalParams, request.params);
+    const body = parseInput(CreateFromProposalRequest, request.body ?? {});
     const { chat, repo } = findChat(owner.id, id);
     const row = db
       .select()
@@ -245,12 +286,23 @@ export async function chatRoutes(
     if (manager.toTurn(row).proposals[index]!.update !== null) {
       throw new HttpError('conflict', 'This suggestion is already an update.');
     }
+    const suggested = new Set(proposal.linkedRepoIds ?? []);
+    const linkedRepoIds =
+      body.linkedRepoIds ??
+      db
+        .select({ id: repos.id })
+        .from(repos)
+        .where(eq(repos.projectId, chat.projectId))
+        .all()
+        .map((r) => r.id)
+        .filter((repoId) => suggested.has(repoId) && repoId !== repo.id);
     const update = db.transaction((tx) => {
       const created = createUpdate(tx, owner.id, chat.projectId, {
         title: proposal.title,
         notes: proposal.notes,
         risk: proposal.risk,
         repoId: repo.id,
+        linkedRepoIds,
       }).update;
       tx.update(chatTurns)
         .set({
@@ -262,7 +314,11 @@ export async function chatRoutes(
         .run();
       return created;
     });
-    audit(db, owner.id, 'update.create', `update:${update.id}`, { key: update.key, chatId: id });
+    audit(db, owner.id, 'update.create', `update:${update.id}`, {
+      key: update.key,
+      chatId: id,
+      linkedRepoIds,
+    });
     const result: Update = toUpdate(db, update, repo);
     return reply.code(201).send(result);
   });

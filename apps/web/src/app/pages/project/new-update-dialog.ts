@@ -5,6 +5,7 @@ import type { Repo, Update } from '@factory/shared';
 import { LucideX } from '@lucide/angular';
 import { ApiService, errorMessage } from '../../core/api.service';
 import { UiButton } from '../../ui/button';
+import { LinkedRepos } from '../../shared/linked-repos';
 import { UiField } from '../../ui/field';
 
 export interface NewUpdateData {
@@ -19,7 +20,7 @@ export interface NewUpdateData {
  */
 @Component({
   selector: 'app-new-update-dialog',
-  imports: [FormsModule, UiButton, UiField, LucideX],
+  imports: [FormsModule, UiButton, UiField, LinkedRepos, LucideX],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <form class="dialog" (ngSubmit)="create()">
@@ -69,27 +70,14 @@ export interface NewUpdateData {
             }
           </select>
         </ui-field>
-        @if (data.repos.length > 1) {
-          <fieldset class="field linked" aria-describedby="update-linked-msg">
-            <legend class="field__label">Also touches</legend>
-            <div class="linked__options">
-              @for (repo of otherRepos(); track repo.id) {
-                <label class="linked__option">
-                  <input
-                    type="checkbox"
-                    [name]="'linked-' + repo.id"
-                    [checked]="linked().has(repo.id)"
-                    (change)="toggle(repo.id)"
-                  />
-                  <span class="mono truncate">{{ repo.name }}</span>
-                </label>
-              }
-            </div>
-            <p class="field__hint" id="update-linked-msg">
-              Optional. Each repo gets its own branch and worktree; one agent works on all.
-            </p>
-          </fieldset>
-        }
+        <app-linked-repos
+          [repos]="data.repos"
+          [mainRepoId]="repoId"
+          [selected]="linked()"
+          (selectedChange)="linked.set($event)"
+          hint="Optional. Each repo gets its own branch and worktree; one agent works on all."
+          name="update-linked"
+        />
         <ui-field
           label="Notes"
           for="update-notes"
@@ -132,32 +120,6 @@ export interface NewUpdateData {
       display: grid;
       gap: var(--space-4);
     }
-    .linked {
-      margin: 0;
-      padding: 0;
-      border: 0;
-    }
-    .linked legend {
-      padding: 0;
-      margin-bottom: var(--space-1);
-    }
-    .linked__options {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-2) var(--space-4);
-    }
-    .linked__option {
-      display: flex;
-      align-items: center;
-      gap: var(--space-2);
-      min-width: 0;
-      font-size: var(--text-sm);
-      color: var(--text);
-      cursor: pointer;
-    }
-    .linked__option input {
-      accent-color: var(--accent);
-    }
   `,
 })
 export class NewUpdateDialog {
@@ -172,17 +134,6 @@ export class NewUpdateDialog {
   protected readonly linked = signal<ReadonlySet<number>>(new Set());
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
-
-  protected otherRepos(): Repo[] {
-    return this.data.repos.filter((repo) => repo.id !== this.repoId);
-  }
-
-  protected toggle(repoId: number): void {
-    const next = new Set(this.linked());
-    if (next.has(repoId)) next.delete(repoId);
-    else next.add(repoId);
-    this.linked.set(next);
-  }
 
   /** The main repo cannot also be linked. */
   protected mainChanged(repoId: number): void {

@@ -1,14 +1,15 @@
 import { FakeDriver, loadFixture } from '@factory/engine';
 import type { Chat, ChatDetail, ChatTurn, Update, UpdateListItem } from '@factory/shared';
 import { eq } from 'drizzle-orm';
+import { dirname } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHAT_RESTART_MESSAGE,
   CHAT_SESSION_GONE_MESSAGE,
   ChatManager,
 } from '../src/chats/chat-manager';
-import { chatPrompt, splitAnswer } from '../src/chats/prompts';
-import { chatTurns, chats } from '../src/db/schema';
+import { chatPrompt, namedRepoIds, splitAnswer } from '../src/chats/prompts';
+import { chatTurns, chats, projects } from '../src/db/schema';
 import { TopicHub } from '../src/runs/hub';
 import { answering, get, post } from './flow';
 import { cleanupTemp, COOKIE, HOST, makeApp, makeRepo, tempDir, type TestApp } from './helpers';
@@ -34,15 +35,33 @@ const SESSION_GONE = JSON.stringify({
 
 describe('splitAnswer', () => {
   it('takes the suggested updates out of the answer', () => {
-    expect(splitAnswer(WITH_IDEAS)).toEqual({ text: 'Start with the hours.', proposals: IDEAS });
+    expect(splitAnswer(WITH_IDEAS)).toEqual({
+      text: 'Start with the hours.',
+      proposals: IDEAS.map((idea) => ({ ...idea, repos: [] })),
+    });
   });
 
   it('accepts a code fence and keeps the text after the block', () => {
     const answer = 'One.\n<updates>\n```json\n[{"title":"A"}]\n```\n</updates>\nTwo.';
     expect(splitAnswer(answer)).toEqual({
       text: 'One.\n\nTwo.',
-      proposals: [{ title: 'A', notes: '', risk: null }],
+      proposals: [{ title: 'A', notes: '', risk: null, repos: [] }],
     });
+  });
+
+  it('keeps a suggestion whose repos are not a list, without its repos', () => {
+    const answer = 'Hi <updates>[{"title":"A","repos":"api"},{"title":"B","repos":[1]}]</updates>';
+    expect(splitAnswer(answer).proposals).toEqual([
+      { title: 'A', notes: '', risk: null, repos: [] },
+      { title: 'B', notes: '', risk: null, repos: [] },
+    ]);
+  });
+
+  it('keeps the repos the agent names', () => {
+    const answer = 'Hi <updates>[{"title":"A","repos":["api","admin"]}]</updates>';
+    expect(splitAnswer(answer).proposals).toEqual([
+      { title: 'A', notes: '', risk: null, repos: ['api', 'admin'] },
+    ]);
   });
 
   it.each([
@@ -57,6 +76,45 @@ describe('splitAnswer', () => {
 describe('chatPrompt', () => {
   it('is only the text of the user when nothing changed', () => {
     expect(chatPrompt('Hello', [], false)).toBe('Hello');
+  });
+
+  const repos = [
+    { name: 'shop', current: true },
+    { name: 'api', current: false },
+  ];
+
+  it('names the repos of the project at the start of a session', () => {
+    expect(chatPrompt('Hello', [], true, repos)).toBe(
+      'Hello\n\n<project-repos>\nThe repos of this project:\n- shop (this conversation)\n- api\n</project-repos>',
+    );
+  });
+
+  it('does not name the repos of a single-repo project', () => {
+    expect(chatPrompt('Hello', [], true, [repos[0]!])).toBe('Hello');
+  });
+
+  it('names them again later when it is given them', () => {
+    expect(chatPrompt('Hello', [], false, repos)).toContain('The repos of this project now:');
+  });
+});
+
+describe('namedRepoIds', () => {
+  const repos = [
+    { id: 1, name: 'shop' },
+    { id: 2, name: 'api' },
+    { id: 3, name: 'Admin' },
+  ];
+
+  it('finds the repos by name, without case, once each', () => {
+    expect(namedRepoIds(['admin', 'api', 'API'], repos, 1)).toEqual([3, 2]);
+  });
+
+  it("drops unknown names and the chat's own repo", () => {
+    expect(namedRepoIds(['shop', 'billing'], repos, 1)).toEqual([]);
+  });
+
+  it('drops a name that two repos share', () => {
+    expect(namedRepoIds(['api'], [...repos, { id: 4, name: 'api' }], 1)).toEqual([]);
   });
 });
 
@@ -187,7 +245,9 @@ describe('project chats', () => {
     const chat = await settled((await start()).id);
     const turn = chat.turns[0]!;
     expect(turn.answer).toBe('Start with the hours.');
-    expect(turn.proposals).toEqual(IDEAS.map((idea) => ({ ...idea, update: null })));
+    expect(turn.proposals).toEqual(
+      IDEAS.map((idea) => ({ ...idea, linkedRepoIds: [], update: null })),
+    );
     const list = `/api/projects/${projectId}/updates`;
     expect(await get<Update[]>(t, list)).toEqual([]);
 
@@ -208,6 +268,95 @@ describe('project chats', () => {
     expect((await post(t, `/api/chats/${chat.id}/turns/${turn.id}/proposals/9`)).statusCode).toBe(
       404,
     );
+  });
+
+  describe('in a project with more repos', () => {
+    let apiId: number;
+    let adminId: number;
+    let root: string;
+
+    beforeEach(async () => {
+      root = tempDir();
+      await t.call({
+        method: 'PATCH',
+        url: '/api/settings',
+        payload: { allowedRoots: [dirname(repoPath), root] },
+      });
+      const add = async (name: string) =>
+        (await post(t, `/api/projects/${projectId}/repos`, { path: makeRepo(root, name) })).json<{
+          id: number;
+        }>().id;
+      apiId = await add('api');
+      adminId = await add('admin');
+    });
+
+    const nextNumber = () =>
+      t.db.select().from(projects).where(eq(projects.id, projectId)).get()!.nextNumber;
+
+    it('tells the agent the repos, and keeps the ones it names', async () => {
+      const idea = {
+        title: 'Show hours',
+        notes: '',
+        risk: 'low',
+        repos: ['API', 'billing', 'shop'],
+      };
+      answers = [`Do it.\n<updates>${JSON.stringify([idea, { title: 'Alone' }])}</updates>`];
+      const chat = await settled((await start()).id);
+      expect(prompt(0)).toContain(
+        '<project-repos>\nThe repos of this project:\n- shop (this conversation)\n- api\n- admin\n</project-repos>',
+      );
+      const [first, second] = chat.turns[0]!.proposals;
+      expect(first!.linkedRepoIds).toEqual([apiId]);
+      expect(second!.linkedRepoIds).toEqual([]);
+
+      const base = `/api/chats/${chat.id}/turns/${chat.turns[0]!.id}/proposals`;
+      const made = await post(t, `${base}/0`);
+      expect(made.statusCode, made.body).toBe(201);
+      expect(made.json<Update>().linkedRepos.map((r) => r.name)).toEqual(['api']);
+    });
+
+    it('tells the agent the repos again after one is added, not on every message', async () => {
+      // Repo timestamps are in seconds: a repo of the same second as a message counts as new.
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const chat = await settled((await start()).id);
+      await post(t, `/api/chats/${chat.id}/messages`, { text: 'And then?' });
+      await settled(chat.id);
+      expect(prompt(1)).not.toContain('<project-repos>');
+
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await post(t, `/api/projects/${projectId}/repos`, { path: makeRepo(root, 'billing') });
+      await post(t, `/api/chats/${chat.id}/messages`, { text: 'Now?' });
+      await settled(chat.id);
+      expect(prompt(2)).toContain('The repos of this project now:');
+      expect(prompt(2)).toContain('- billing');
+    });
+
+    it("creates the update with the user's repos instead of the agent's", async () => {
+      answers = [`Do it.\n<updates>[{"title":"A","repos":["api"]}]</updates>`];
+      const chat = await settled((await start()).id);
+      const url = `/api/chats/${chat.id}/turns/${chat.turns[0]!.id}/proposals/0`;
+
+      const before = nextNumber();
+      const refused = await post(t, url, { linkedRepoIds: [repoId] });
+      expect(refused.statusCode).toBe(400);
+      expect(nextNumber()).toBe(before);
+
+      const made = await post(t, url, { linkedRepoIds: [adminId, apiId] });
+      expect(made.statusCode, made.body).toBe(201);
+      expect(made.json<Update>().linkedRepos.map((r) => r.name)).toEqual(['admin', 'api']);
+    });
+
+    it('leaves out a named repo that was removed from the project', async () => {
+      answers = [`Do it.\n<updates>[{"title":"A","repos":["admin"]}]</updates>`];
+      const chat = await settled((await start()).id);
+      expect(chat.turns[0]!.proposals[0]!.linkedRepoIds).toEqual([adminId]);
+      expect((await t.call({ method: 'DELETE', url: `/api/repos/${adminId}` })).statusCode).toBe(
+        204,
+      );
+      const made = await post(t, `/api/chats/${chat.id}/turns/${chat.turns[0]!.id}/proposals/0`);
+      expect(made.statusCode, made.body).toBe(201);
+      expect(made.json<Update>().linkedRepos).toEqual([]);
+    });
   });
 
   it('takes one message at a time, and can be stopped and deleted', async () => {

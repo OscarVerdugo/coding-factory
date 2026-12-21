@@ -2,11 +2,11 @@ import type { AgentDriver, RunHandle, StartRunInput } from '@factory/engine';
 import { toolSummary, type ChatTurn, type EndReason, type RunEventOf } from '@factory/shared';
 import { asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db';
-import { chatTurns, chats, updates } from '../db/schema';
+import { chatTurns, chats, repos, updates } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { endMessage } from '../runs/end-message';
 import { chatTopic, type TopicHub } from '../runs/hub';
-import { splitAnswer } from './prompts';
+import { namedRepoIds, splitAnswer } from './prompts';
 
 export type ChatRow = typeof chats.$inferSelect;
 export type ChatTurnRow = typeof chatTurns.$inferSelect;
@@ -26,6 +26,7 @@ const STEP_LENGTH = 300;
 interface ActiveTurn {
   chatId: number;
   projectId: number;
+  repoId: number;
   handle: RunHandle;
   finished: Promise<void>;
 }
@@ -93,6 +94,7 @@ export class ChatManager {
     const active: ActiveTurn = {
       chatId: chat.id,
       projectId: chat.projectId,
+      repoId: chat.repoId,
       handle,
       finished: Promise.resolve(),
     };
@@ -142,8 +144,9 @@ export class ChatManager {
       prompt: row.prompt,
       answer: row.answer,
       steps: row.steps,
-      proposals: row.proposals.map(({ updateId, ...proposal }) => ({
+      proposals: row.proposals.map(({ updateId, linkedRepoIds, ...proposal }) => ({
         ...proposal,
+        linkedRepoIds: linkedRepoIds ?? [],
         update: created.find((u) => u.id === updateId) ?? null,
       })),
       status: row.status,
@@ -230,10 +233,22 @@ export class ChatManager {
       this.db.update(chats).set({ sessionId: null }).where(eq(chats.id, chatId)).run();
     }
     const { text, proposals } = splitAnswer(answer ?? '');
+    const projectRepos =
+      proposals.length === 0
+        ? []
+        : this.db
+            .select({ id: repos.id, name: repos.name })
+            .from(repos)
+            .where(eq(repos.projectId, active.projectId))
+            .all();
     this.change(chatId, turnId, {
       status: ended.reason,
       answer: text === '' ? null : text,
-      proposals: proposals.map((proposal) => ({ ...proposal, updateId: null })),
+      proposals: proposals.map(({ repos: names, ...proposal }) => ({
+        ...proposal,
+        linkedRepoIds: namedRepoIds(names, projectRepos, active.repoId),
+        updateId: null,
+      })),
       costUsdEstimate: cost,
       newTokens,
       endMessage: gone
